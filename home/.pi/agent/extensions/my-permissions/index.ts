@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -141,19 +141,23 @@ export default function permissions(pi: ExtensionAPI) {
         if (yolo) return;
 
         try {
+            // Check all rules
             const decision = await authorize({
                 toolName: event.toolName,
                 input: event.input,
                 cwd: ctx.cwd,
                 parentToolCallId: event.parentToolCallId,
             }, ctx, config);
-
+            // Return if the call is not allowed
             if (decision.action !== "allow") {
                 return { block: true, reason: decision.reason };
             }
-        } catch {
-            // Never let a failed permission check silently execute the action.
-            return { block: true, reason: "Permission check failed" };
+            // Run the shell command in a sandbox
+            if (event.toolName === "bash") {
+                event.input.command = sandboxCommand(event.input.command, ctx.cwd, config.directories);
+            }
+        } catch (error) {
+            return { block: true, reason: `Permission check failed: ${error}` };
         }
     });
 }
@@ -275,6 +279,87 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
         }
     }
     return decision;
+}
+
+// sandboxCommand wraps the bash command in a Bubblewrap sandbox.
+function sandboxCommand(command: string, cwd: string, rules: DirectoryRule[]): string {
+    const args = [
+        "/usr/bin/bwrap",
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--clearenv",
+        "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
+        "--setenv", "HOME", homedir(),
+        "--setenv", "LANG", "C.UTF-8",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+    ];
+
+    // Expose the runtime, not the entire host filesystem.
+    for (const path of [
+        "/bin",
+        "/etc/alternatives",
+        "/etc/group",
+        "/etc/hosts",
+        "/etc/ld.so.cache",
+        "/etc/nsswitch.conf",
+        "/etc/passwd",
+        "/etc/resolv.conf",
+        "/etc/ssl",
+        "/lib",
+        "/lib64",
+        "/sbin",
+        "/usr",
+    ]) {
+        if (existsSync(path)) {
+            args.push("--ro-bind", path, path)
+        };
+    }
+
+    // Mount parents before children
+    const sorted = [...rules].sort((a, b) =>
+        resolve(a.path).split(sep).length -
+        resolve(b.path).split(sep).length
+    );
+    for (const rule of sorted) {
+        // There's no way to "ask" for bubblewrap, so treat "ask" as "deny"
+        if (!existsSync(rule.path) || rule.action === "ask") {
+            continue;
+        }
+        const path = resolve(rule.path);
+        args.push(rule.action === "write" ? "--bind" : "--ro-bind", path, path);
+    }
+
+    // Make it the last to be sure it's rw (last rule wins)
+    args.push("--bind", cwd, cwd);
+
+    // Hide "ask" directories by mounting a tmpfs to their path
+    for (const rule of sorted) {
+        if (rule.action !== "ask") {
+            continue;
+        }
+        const path = resolve(rule.path);
+        args.push("--tmpfs", path, "--remount-ro", path);
+    }
+
+    // Arguments to run the command
+    args.push(
+        "--chdir", cwd,
+        "--",
+        "/bin/bash",
+        "--noprofile",
+        "--norc",
+        "-c", command,
+    );
+
+    // Quote end escape all arguments
+    return "exec " + args.map(
+        (arg) => "'" + arg.replaceAll("'", "'\\''") + "'"
+    ).join(" ");
 }
 
 // matchesGlob matches a glob pattern using rexeps to avoid path-specific behavior
