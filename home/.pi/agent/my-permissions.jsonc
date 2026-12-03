@@ -89,7 +89,6 @@
         "yamllint *": "allow",
 
         // Languages
-        "golangci-lint run *": "allow",
         "bash -n *": "allow",
         "python -m py_compile *": "allow",
         "python3 -m py_compile *": "allow",
@@ -102,6 +101,8 @@
         "go test *": "allow",
         "go build *": "allow",
         "gofmt *": "allow",
+        "golangci-lint run *": "allow",
+        "node --version": "allow",
 
         // Docker
         "docker version *": "allow",

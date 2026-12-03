@@ -136,6 +136,59 @@ export default function permissions(pi: ExtensionAPI) {
         ctx.ui.setStatus("my-permissions-yolo", undefined);
     });
 
+    // Carry approved bash calls between user approvals and bash execution
+    const authorizedBashCalls = new Set<string>();
+
+    // Custom bash with directory requests
+    const bash = createBashToolDefinition(process.cwd());
+    pi.registerTool({
+        ...bash,
+        description: bash.description + " Request access to the directories required for the command.",
+        promptGuidelines: [
+            ...(bash.promptGuidelines ?? []),
+            "For bash, explicitly request host directories that are needed to run the command. " +
+            "Otherwise they might be hidden by the sandbox. " +
+            "Use `[]` when no extra directories are needed.",
+        ],
+        // Input parameters schema
+        parameters: Type.Object({
+            command: Type.String({ description: "Shell command to execute" }),
+            timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (optional, no default timeout)" })),
+            directories: Type.Array(
+                Type.Object({
+                    path: Type.String({ description: "Absolute host directory path" }),
+                    access: Type.Union(
+                        [Type.Literal("read"), Type.Literal("write")],
+                        { description: "Read-only or read-write access" },
+                    ),
+                }),
+                { description: "Required. Host directories to mount for this command, or [] if none are needed." }
+            ),
+        }),
+        async execute(id, params, signal, onUpdate, ctx) {
+            if (yolo) {
+                return bash.execute(id, { command: params.command, timeout: params.timeout }, signal, onUpdate, ctx);
+            }
+
+            if (!authorizedBashCalls.delete(id)) {
+                throw new Error("Bash call not authorized");
+            }
+
+            // Check requested directories
+            const directories = params.directories;
+            for (const directory of directories) {
+                if (!isAbsolute(directory.path) || !existsSync(directory.path) || !statSync(directory.path).isDirectory()) {
+                    throw new Error(`Not an existing absolute directory: ${directory.path}`);
+                }
+            }
+
+            return bash.execute(id, {
+                command: sandboxCommand(params.command, ctx.cwd, config?.directories ?? [], directories),
+                timeout: params.timeout,
+            }, signal, onUpdate, ctx);
+        },
+    });
+
     pi.on("tool_call", async (event, ctx) => {
         // Don't check anything in yolo-mode
         if (yolo) return;
@@ -152,9 +205,9 @@ export default function permissions(pi: ExtensionAPI) {
             if (decision.action !== "allow") {
                 return { block: true, reason: decision.reason };
             }
-            // Run the shell command in a sandbox
+            // Pass the authorization to the bash tool
             if (event.toolName === "bash") {
-                event.input.command = sandboxCommand(event.input.command, ctx.cwd, config.directories);
+                authorizedBashCalls.add(event.toolCallId);
             }
         } catch (error) {
             return { block: true, reason: `Permission check failed: ${error}` };
@@ -282,7 +335,12 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
 }
 
 // sandboxCommand wraps the bash command in a Bubblewrap sandbox.
-function sandboxCommand(command: string, cwd: string, rules: DirectoryRule[]): string {
+function sandboxCommand(
+    command: string,
+    cwd: string,
+    rules: DirectoryRule[],
+    directories: { path: string; access: "read" | "write" }[],
+): string {
     const args = [
         "/usr/bin/bwrap",
         "--die-with-parent",
