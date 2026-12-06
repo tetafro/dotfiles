@@ -7,11 +7,13 @@ Directory access, tool names, and shell commands have configurable rules.
 
 ## YOLO mode
 
-`/yolo on|off` - bypass all permission checks.
+`/yolo` - toggle bypassing all permission checks and the bash sandbox.
 
 ## Bash sandbox
 
 Bash commands run in Bubblewrap, hiding host files and directories.
+The Pi `bash` command is customized: the model must provide `directories` on
+every call to ask access.
 
 ```sh
 sudo apt install bubblewrap

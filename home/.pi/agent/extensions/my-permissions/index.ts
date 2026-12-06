@@ -114,16 +114,13 @@ export default function permissions(pi: ExtensionAPI) {
     // Allow ALL
     let yolo = false;
     pi.registerCommand("yolo", {
-        description: "Show or toggle permission bypass: /yolo [on|off]",
+        description: "Toggle permission bypass",
         handler: async (args, ctx) => {
-            const mode = args.trim();
-            if (mode !== "" && mode !== "on" && mode !== "off") {
-                ctx.ui.notify("Usage: /yolo [on|off]", "warning");
+            if (args.trim()) {
+                ctx.ui.notify("Usage: /yolo", "warning");
                 return;
             }
-            if (mode !== "") {
-                yolo = mode === "on";
-            }
+            yolo = !yolo;
             ctx.ui.setStatus("my-permissions-yolo", yolo ? "YOLO" : undefined);
             ctx.ui.notify(yolo
                 ? "YOLO on: permission checks and bash sandbox disabled."
