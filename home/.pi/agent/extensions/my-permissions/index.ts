@@ -1,7 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 
 // Action is a proposed tool invocation and its relevant execution context.
 export type Action = {
@@ -9,6 +10,11 @@ export type Action = {
     input: Record<string, unknown>;
     cwd: string;
     parentToolCallId?: string;
+};
+
+type DirectoryRequest = {
+    path: string;
+    access: "read" | "write";
 };
 
 // Decision is a permission verdict on a proposed action.
@@ -62,17 +68,27 @@ function loadConfig(path: string): Config {
     if (!isObject(data.directories)) {
         throw new Error("Expected a directories object");
     }
+    // Control duplicates
+    const directoryPaths = new Set<string>();
     for (const [path, action] of Object.entries(data.directories)) {
         if (!["read", "write", "ask"].includes(action)) {
             throw new Error(`Unexpected action in directory rules: '${action}'`);
         }
-        const expanded = path === "~" || path.startsWith("~/")
+
+        let expanded = path === "~" || path.startsWith("~/")
             ? homedir() + path.slice(1)
             : path;
         if (!isAbsolute(expanded)) {
             throw new Error(`Directory rule path is not absolute: '${path}'`);
         }
-        config.directories.push({ path: expanded, action });
+        // Fix paths like /dir1/../dir2
+        expanded = resolve(expanded);
+        if (directoryPaths.has(expanded)) {
+            throw new Error(`Duplicate directory rule: '${path}'`);
+        }
+        directoryPaths.add(expanded);
+
+        config.directories.push({ path: expanded, action: action });
     }
 
     // Tools
@@ -104,7 +120,7 @@ function loadConfig(path: string): Config {
 // the allow/deny/ask gate for tool calls.
 export default function permissions(pi: ExtensionAPI) {
     const configPath = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "my-permissions.jsonc");
-    let config: Config | undefined;
+    let config: Config = { directories: [], tools: [], bash: [] };
     try {
         config = loadConfig(configPath);
     } catch (error) {
@@ -134,7 +150,7 @@ export default function permissions(pi: ExtensionAPI) {
     });
 
     // Carry approved bash calls between user approvals and bash execution
-    const authorizedBashCalls = new Set<string>();
+    const authorizedBashCalls = new Map<string, DirectoryRequest[]>();
 
     // Custom bash with directory requests
     const bash = createBashToolDefinition(process.cwd());
@@ -151,36 +167,30 @@ export default function permissions(pi: ExtensionAPI) {
         parameters: Type.Object({
             command: Type.String({ description: "Shell command to execute" }),
             timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (optional, no default timeout)" })),
-            directories: Type.Array(
+            directories: Type.Optional(Type.Array(
                 Type.Object({
-                    path: Type.String({ description: "Absolute host directory path" }),
+                    path: Type.String({ description: "Host directory path, absolute or relative to the working directory" }),
                     access: Type.Union(
                         [Type.Literal("read"), Type.Literal("write")],
                         { description: "Read-only or read-write access" },
                     ),
                 }),
-                { description: "Required. Host directories to mount for this command, or [] if none are needed." }
-            ),
+                { description: "Host directories to mount for this command. Omitted means no extra mounts." }
+            )),
         }),
         async execute(id, params, signal, onUpdate, ctx) {
             if (yolo) {
                 return bash.execute(id, { command: params.command, timeout: params.timeout }, signal, onUpdate, ctx);
             }
 
-            if (!authorizedBashCalls.delete(id)) {
+            const directories = authorizedBashCalls.get(id);
+            authorizedBashCalls.delete(id);
+            if (!directories) {
                 throw new Error("Bash call not authorized");
             }
 
-            // Check requested directories
-            const directories = params.directories;
-            for (const directory of directories) {
-                if (!isAbsolute(directory.path) || !existsSync(directory.path) || !statSync(directory.path).isDirectory()) {
-                    throw new Error(`Not an existing absolute directory: ${directory.path}`);
-                }
-            }
-
             return bash.execute(id, {
-                command: sandboxCommand(params.command, ctx.cwd, config?.directories ?? [], directories),
+                command: sandboxCommand(params.command, ctx.cwd, config.directories, directories),
                 timeout: params.timeout,
             }, signal, onUpdate, ctx);
         },
@@ -192,19 +202,21 @@ export default function permissions(pi: ExtensionAPI) {
 
         try {
             // Check all rules
-            const decision = await authorize({
+            const action = {
                 toolName: event.toolName,
                 input: event.input,
                 cwd: ctx.cwd,
                 parentToolCallId: event.parentToolCallId,
-            }, ctx, config);
+            };
+            normalizeAction(action);
+            const decision = await authorize(action, ctx, config);
             // Return if the call is not allowed
             if (decision.action !== "allow") {
                 return { block: true, reason: decision.reason };
             }
             // Pass the authorization to the bash tool
             if (event.toolName === "bash") {
-                authorizedBashCalls.add(event.toolCallId);
+                authorizedBashCalls.set(event.toolCallId, action.input.directories as DirectoryRequest[]);
             }
         } catch (error) {
             return { block: true, reason: `Permission check failed: ${error}` };
@@ -213,7 +225,7 @@ export default function permissions(pi: ExtensionAPI) {
 }
 
 // authorize resolves an action to a final allow/deny verdict.
-export async function authorize(action: Action, ctx: ExtensionContext, config: Config | undefined): Promise<Decision> {
+export async function authorize(action: Action, ctx: ExtensionContext, config: Config): Promise<Decision> {
     const staticDecision = checkStaticRules(action, config);
     if (staticDecision.action !== "ask") {
         return staticDecision;
@@ -244,17 +256,41 @@ export async function askUser(
 }
 
 // checkStaticRules produces the combined static verdict based on the rules.
-export function checkStaticRules(action: Action, config: Config | undefined): Decision {
+export function checkStaticRules(action: Action, config: Config): Decision {
     if (action.toolName === "bash") {
-        return checkBashRules(action, config?.bash);
+        // Collect all reasons
+        const reasons = [];
+        // Check the command
+        const command = checkBashRules(action, config.bash);
+        if (command.action === "ask") {
+            reasons.push(command.reason);
+        }
+        // Check each directory
+        for (const directory of (action.input.directories ?? []) as DirectoryRequest[]) {
+            // A temporary action for the check: replace bash with
+            // read/write tool, and set one path
+            const a: Action = {
+                ...action,
+                toolName: directory.access, // read/write
+                input: { path: directory.path },
+            }
+            const decision = checkDirectoryRules(a, config.directories);
+            if (decision.action !== "allow") {
+                reasons.push(`${directory.path} (${directory.access}): ${decision.reason}`);
+            }
+        }
+        if (reasons.length) {
+            return { action: "ask", reason: reasons.join("\n") };
+        }
+        return command;
     }
 
-    const decision = checkToolRules(action, config?.tools);
+    const decision = checkToolRules(action, config.tools);
     if (decision.action === "ask") {
         return decision;
     }
 
-    return checkDirectoryRules(action, config?.directories);
+    return checkDirectoryRules(action, config.directories);
 }
 
 // checkToolRules checks rules for registered tools (including MCP).
@@ -283,21 +319,9 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
         return { action: "allow", reason: "Not a file tool" };
     }
 
-    const input = action.input.path ?? ".";
-    if (typeof input !== "string" || !input) {
-        return { action: "ask", reason: "Invalid file path" };
-    }
-
-    // Build the full path
-    let path = input.replace(/^@/, "");
-    if (path === "~" || path.startsWith("~/")) {
-        path = homedir() + path.slice(1);
-    }
-    const absolute = resolve(action.cwd, path);
-
     // TODO: Resolve symlinks before matching directory rules.
-    const fromCwd = relative(action.cwd, absolute);
-    if (fromCwd !== ".." && !fromCwd.startsWith(".." + sep) && !isAbsolute(fromCwd)) {
+    const fromCwd = relative(action.cwd, action.input.path);
+    if (fromCwd !== ".." && !fromCwd.startsWith(".." + sep)) {
         return { action: "allow", reason: "Inside the working directory" };
     }
 
@@ -311,7 +335,7 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
     const modifies = action.toolName === "write" || action.toolName === "edit";
     for (const rule of rules) {
         // Check if the path is outside of the rule's directory (ignore names starting with "..")
-        if (relative(rule.path, absolute).startsWith("..")) {
+        if (relative(rule.path, action.input.path).startsWith("..")) {
             continue;
         }
         decision = {
@@ -335,8 +359,8 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
 function sandboxCommand(
     command: string,
     cwd: string,
-    rules: DirectoryRule[],
-    directories: { path: string; access: "read" | "write" }[],
+    rules: DirectoryRule[], // directories from the config (read/write/ask)
+    directories: DirectoryRequest[], // requested directories from a bash call (read/write)
 ): string {
     const args = [
         "/usr/bin/bwrap",
@@ -354,7 +378,7 @@ function sandboxCommand(
         "--tmpfs", "/tmp",
     ];
 
-    // Expose the runtime, not the entire host filesystem.
+    // Expose the runtime, not the entire host filesystem
     for (const path of [
         "/bin",
         "/etc/alternatives",
@@ -375,30 +399,30 @@ function sandboxCommand(
         };
     }
 
-    // Mount parents before children
-    const sorted = [...rules].sort((a, b) =>
-        resolve(a.path).split(sep).length -
-        resolve(b.path).split(sep).length
-    );
-    for (const rule of sorted) {
-        // There's no way to "ask" for bubblewrap, so treat "ask" as "deny"
-        if (!existsSync(rule.path) || rule.action === "ask") {
-            continue;
+    // Collect directories from the config and the bash request
+    const mounts = new Map<string, DirectoryRule["action"]>();
+    for (const rule of rules) {
+        if (existsSync(rule.path)) {
+            mounts.set(rule.path, rule.action);
         }
-        const path = resolve(rule.path);
-        args.push(rule.action === "write" ? "--bind" : "--ro-bind", path, path);
+    }
+    for (const directory of directories) {
+        mounts.set(directory.path, directory.access);
     }
 
-    // Make it the last to be sure it's rw (last rule wins)
-    args.push("--bind", cwd, cwd);
+    // The working directory is always writable
+    mounts.set(cwd, "write");
 
-    // Hide "ask" directories by mounting a tmpfs to their path
-    for (const rule of sorted) {
-        if (rule.action !== "ask") {
-            continue;
+    // Mount parents before children
+    const sorted = [...mounts].sort(([a], [b]) =>
+        a.split(sep).length - b.split(sep).length
+    );
+    for (const [path, access] of sorted) {
+        if (access === "ask") {
+            args.push("--tmpfs", path, "--remount-ro", path);
+        } else {
+            args.push(access === "write" ? "--bind" : "--ro-bind", path, path);
         }
-        const path = resolve(rule.path);
-        args.push("--tmpfs", path, "--remount-ro", path);
     }
 
     // Arguments to run the command
@@ -411,10 +435,65 @@ function sandboxCommand(
         "-c", command,
     );
 
-    // Quote end escape all arguments
+    // Quote and escape all arguments
     return "exec " + args.map(
         (arg) => "'" + arg.replaceAll("'", "'\\''") + "'"
     ).join(" ");
+}
+
+// normalizeAction validates and normalizes the input action:
+// - checks path types and bash directory existence;
+// - converts relative paths to absolute.
+function normalizeAction(action: Action): void {
+    switch (action.toolName) {
+        case "read":
+        case "write":
+        case "edit":
+        case "ls":
+        case "find":
+        case "grep": {
+            action.input.path = normalizePath(action.input.path ?? ".", action.cwd);
+            break;
+        }
+        case "bash": {
+            if (typeof action.input.command !== "string") {
+                throw new Error("Expected a bash command");
+            }
+            const directories = action.input.directories ?? [];
+            if (!Array.isArray(directories)) {
+                throw new Error("Expected a directories array");
+            }
+
+            const normalized: DirectoryRequest[] = [];
+            for (const directory of directories) {
+                if (!isObject(directory) || (directory.access !== "read" && directory.access !== "write")) {
+                    throw new Error("Invalid directory request");
+                }
+                const path = normalizePath(directory.path, action.cwd);
+                if (!existsSync(path) || !statSync(path).isDirectory()) {
+                    throw new Error(`Not an existing directory: ${directory.path}`);
+                }
+                normalized.push({
+                    path: realpathSync(path),
+                    access: directory.access,
+                });
+            }
+            action.input.directories = normalized;
+            break;
+        }
+    }
+}
+
+// normalizePath validates a path and resolves it against the working directory.
+function normalizePath(input: unknown, cwd: string): string {
+    if (typeof input !== "string" || !input) {
+        throw new Error("Invalid path");
+    }
+    let path = input.replace(/^@/, "");
+    if (path === "~" || path.startsWith("~/")) {
+        path = homedir() + path.slice(1);
+    }
+    return resolve(cwd, path);
 }
 
 // matchesGlob matches a glob pattern using rexeps to avoid path-specific behavior
