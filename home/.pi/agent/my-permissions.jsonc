@@ -70,6 +70,7 @@
         "rg *": "allow",
         "jq *": "allow",
         "yq *": "allow",
+        "pdftotext *": "allow",
 
         // Git
         "git diff *": "allow",
