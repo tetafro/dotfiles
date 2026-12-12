@@ -36,6 +36,7 @@
         "diff *": "allow",
         "du *": "allow",
         "echo *": "allow",
+        "env": "allow",
         "false *": "allow",
         "file *": "allow",
         "find *-delete*": "ask",
