@@ -6,7 +6,8 @@
         "~/.pi": "read",
         "~/notes": "read",
         "~/dev/pet": "read",
-        "~/dev/pet/go-template": "read"
+        "~/dev/pet/go-template": "read",
+        "/tmp": "write"
     },
     "tools": {
         "read": "allow",
@@ -63,6 +64,7 @@
         "xargs *": "allow",
 
         // Extended tools
+        "bwrap --help": "allow",
         "pi --version": "allow",
         "pi --help": "allow",
         "pi list": "allow",
