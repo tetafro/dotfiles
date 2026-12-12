@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
@@ -81,8 +81,7 @@ function loadConfig(path: string): Config {
         if (!isAbsolute(expanded)) {
             throw new Error(`Directory rule path is not absolute: '${path}'`);
         }
-        // Fix paths like /dir1/../dir2
-        expanded = resolve(expanded);
+        expanded = expandLinks(resolve(expanded));
         if (directoryPaths.has(expanded)) {
             throw new Error(`Duplicate directory rule: '${path}'`);
         }
@@ -319,7 +318,6 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
         return { action: "allow", reason: "Not a file tool" };
     }
 
-    // TODO: Resolve symlinks before matching directory rules.
     const fromCwd = relative(action.cwd, action.input.path);
     if (fromCwd !== ".." && !fromCwd.startsWith(".." + sep)) {
         return { action: "allow", reason: "Inside the working directory" };
@@ -452,7 +450,8 @@ function normalizeAction(action: Action): void {
         case "ls":
         case "find":
         case "grep": {
-            action.input.path = normalizePath(action.input.path ?? ".", action.cwd);
+            action.input.path = expandLinks(normalizePath(action.input.path ?? ".", action.cwd));
+            action.cwd = expandLinks(action.cwd);
             break;
         }
         case "bash": {
@@ -494,6 +493,16 @@ function normalizePath(input: unknown, cwd: string): string {
         path = homedir() + path.slice(1);
     }
     return resolve(cwd, path);
+}
+
+// expandLinks recursively resolves symlinks.
+function expandLinks(path: string): string {
+    // Check if `path` itself exists, if no - resolve its parent
+    if (lstatSync(path, { throwIfNoEntry: false }) === undefined) {
+        return resolve(expandLinks(dirname(path)), basename(path));
+    }
+    // An existing symlink with a missing target fails here
+    return realpathSync(path);
 }
 
 // matchesGlob matches a glob pattern using rexeps to avoid path-specific behavior
