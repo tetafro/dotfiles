@@ -11,10 +11,15 @@ Directory access, tool names, and shell commands have configurable rules.
 
 ## Bash sandbox
 
-Bash commands run in Bubblewrap, hiding host files and directories.
-The Pi `bash` command is customized: the model must provide `directories` on
-every call to ask access.
+Bash commands run in Bubblewrap, hiding host files and directories. The Pi
+`bash` command is customized: the model can provide `directories` to
+dynamically ask access.
 
 ```sh
 sudo apt install bubblewrap
 ```
+
+## Bash rules
+
+Bash rules match the entire command string, not individual shell commands.
+A rule like `ls *` also matches `ls .; rm -rf ./something`.
