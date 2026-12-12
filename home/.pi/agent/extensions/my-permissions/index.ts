@@ -4,6 +4,10 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+// sessionAllows holds actions the user already approved in this session.
+// Not persisted between sessions.
+const sessionAllows = new Set<string>();
+
 // Action is a proposed tool invocation and its relevant execution context.
 export type Action = {
     toolName: string;
@@ -145,6 +149,7 @@ export default function permissions(pi: ExtensionAPI) {
     });
     pi.on("session_start", (_event, ctx) => {
         yolo = false;
+        sessionAllows.clear();
         ctx.ui.setStatus("my-permissions-yolo", undefined);
     });
 
@@ -230,11 +235,35 @@ export async function authorize(action: Action, ctx: ExtensionContext, config: C
         return staticDecision;
     }
 
+    // Same action was approved earlier in this session
+    const key = allowKey(action);
+    if (sessionAllows.has(key)) {
+        return { action: "allow", reason: "Approved earlier this session" };
+    }
+
     const allowed = await askUser(action, staticDecision, ctx);
+    if (allowed) {
+        sessionAllows.add(key);
+    }
     return {
         action: allowed ? "allow" : "deny",
         reason: allowed ? "Approved by user" : staticDecision.reason,
     };
+}
+
+// allowKey builds a deterministic key for an action.
+function allowKey(action: Action): string {
+    const parts = [action.toolName, action.cwd];
+    for (const prop of Object.keys(action.input).sort()) {
+        let value = action.input[prop];
+        if (prop === "directories" && Array.isArray(value)) {
+            // Turn `{path: access}` objects into strings and sort
+            value = [...value].map((item) => JSON.stringify(item)).sort()
+        }
+        parts.push(prop, JSON.stringify(value) ?? "");
+    }
+    // Use NUL as the separator to avoid collisions with commands
+    return parts.join("\0");
 }
 
 // askUser requests one-time human approval if static rules didn't help.
