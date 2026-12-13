@@ -253,6 +253,11 @@ export async function authorize(action: Action, ctx: ExtensionContext, config: C
 
 // allowKey builds a deterministic key for an action.
 function allowKey(action: Action): string {
+    // Short version for file tools: tool + path
+    if (["read", "write", "edit", "ls", "find", "grep"].includes(action.toolName)) {
+        return [action.toolName, action.input.path].join("\0");
+    }
+
     const parts = [action.toolName, action.cwd];
     for (const prop of Object.keys(action.input).sort()) {
         let value = action.input[prop];
@@ -276,9 +281,16 @@ export async function askUser(
         return false;
     }
     const args = JSON.stringify(action.input, null, 2); // pretty-print
+    let details = action.cwd + "\n" + args;
+
+    // Short description for file tools
+    if (["read", "write", "edit", "ls", "find", "grep"].includes(action.toolName)) {
+        details = `${action.input.path} (${action.toolName})`;
+    }
+
     const approved = await ctx.ui.confirm(
         "Allow " + action.toolName + "?",
-        decision.reason + "\n" + action.cwd + "\n" + args,
+        decision.reason + "\n" + details,
     );
     return approved && !ctx.signal?.aborted;
 }
