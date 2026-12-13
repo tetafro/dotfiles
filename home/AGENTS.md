@@ -8,10 +8,10 @@
   unsure.
 - Do not use `cd ... && ...` compound commands. Prefer commands that accept a
   path or working-directory option, such as `ls <path>` or `git -C <path>`.
-- Pi's `bash` tool may run in a filesystem sandbox. If a tool reports that a
-  file or directory outside the working directory is missing, do not conclude
-  that it is missing on the host. Reply with only the tool's error message
-  and "Grant access to <path>, and run /reload." Do not add an explanation.
+- Pi's `bash` tool may run in a filesystem sandbox. If a file or directory
+  outside the working directory appears missing, do not assume it is missing
+  on the host. Retry with that directory in `directories` and the required
+  `read` or `write` access. Do not add an explanation.
 
 ## Tone and behavior
 

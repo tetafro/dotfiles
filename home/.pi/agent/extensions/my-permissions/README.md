@@ -7,8 +7,7 @@ Directory access, tool names, and shell commands have configurable rules.
 
 ## Session cache
 
-If the user approves an action it stays in cache and is automatically approved
-for the rest of the session.
+Approvals are cached for the rest of the session.
 
 ## YOLO mode
 

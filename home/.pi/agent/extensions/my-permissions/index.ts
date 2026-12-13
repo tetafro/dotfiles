@@ -4,9 +4,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-// sessionAllows holds actions the user already approved in this session.
-// Not persisted between sessions.
-const sessionAllows = new Set<string>();
+// Approvals are kept only for this session.
+const actionsCache = new Set<string>();
+const fileSystemCache: FileSystemEntry[] = [];
 
 // Action is a proposed tool invocation and its relevant execution context.
 export type Action = {
@@ -19,6 +19,13 @@ export type Action = {
 type DirectoryRequest = {
     path: string;
     access: "read" | "write";
+};
+
+// FileSystemEntry is a session cache entry for file/directory access.
+type FileSystemEntry = {
+    path: string;
+    access: "read" | "write";
+    isDirectory: boolean;
 };
 
 // Decision is a permission verdict on a proposed action.
@@ -149,7 +156,8 @@ export default function permissions(pi: ExtensionAPI) {
     });
     pi.on("session_start", (_event, ctx) => {
         yolo = false;
-        sessionAllows.clear();
+        actionsCache.clear();
+        fileSystemCache.length = 0;
         ctx.ui.setStatus("my-permissions-yolo", undefined);
     });
 
@@ -164,7 +172,7 @@ export default function permissions(pi: ExtensionAPI) {
         promptGuidelines: [
             ...(bash.promptGuidelines ?? []),
             "For bash, explicitly request host directories that are needed to run the command. " +
-            "Otherwise they might be hidden by the sandbox. " +
+            "Request read access unless the command needs to modify files there. " +
             "Use `[]` when no extra directories are needed.",
         ],
         // Input parameters schema
@@ -235,40 +243,11 @@ export async function authorize(action: Action, ctx: ExtensionContext, config: C
         return staticDecision;
     }
 
-    // Same action was approved earlier in this session
-    const key = allowKey(action);
-    if (sessionAllows.has(key)) {
-        return { action: "allow", reason: "Approved earlier this session" };
-    }
-
     const allowed = await askUser(action, staticDecision, ctx);
-    if (allowed) {
-        sessionAllows.add(key);
-    }
     return {
         action: allowed ? "allow" : "deny",
         reason: allowed ? "Approved by user" : staticDecision.reason,
     };
-}
-
-// allowKey builds a deterministic key for an action.
-function allowKey(action: Action): string {
-    // Short version for file tools: tool + path
-    if (["read", "write", "edit", "ls", "find", "grep"].includes(action.toolName)) {
-        return [action.toolName, action.input.path].join("\0");
-    }
-
-    const parts = [action.toolName, action.cwd];
-    for (const prop of Object.keys(action.input).sort()) {
-        let value = action.input[prop];
-        if (prop === "directories" && Array.isArray(value)) {
-            // Turn `{path: access}` objects into strings and sort
-            value = [...value].map((item) => JSON.stringify(item)).sort()
-        }
-        parts.push(prop, JSON.stringify(value) ?? "");
-    }
-    // Use NUL as the separator to avoid collisions with commands
-    return parts.join("\0");
 }
 
 // askUser requests one-time human approval if static rules didn't help.
@@ -292,14 +271,40 @@ export async function askUser(
         "Allow " + action.toolName + "?",
         decision.reason + "\n" + details,
     );
-    return approved && !ctx.signal?.aborted;
+    if (!approved || ctx.signal?.aborted) {
+        return false;
+    }
+
+    // Cache
+    if (action.toolName === "bash") {
+        // For bash add the action and all directories to cache
+        actionsCache.add(cacheKey(action));
+        for (const directory of (action.input.directories ?? []) as DirectoryRequest[]) {
+            fileSystemCache.push({
+                ...directory,
+                isDirectory: true,
+            });
+        }
+    } else if (["read", "write", "edit", "ls", "find", "grep"].includes(action.toolName)) {
+        // File tools use FS cache only
+        const path = action.input.path as string;
+        fileSystemCache.push({
+            path: path,
+            access: ["write", "edit"].includes(action.toolName) ? "write" : "read",
+            isDirectory: isDirectory(path),
+        });
+    } else {
+        // Other tools (code, mcp, etc) use call + all args as a cache key
+        actionsCache.add(cacheKey(action));
+    }
+    return true;
 }
 
-// checkStaticRules produces the combined static verdict based on the rules.
+// checkStaticRules produces the combined verdict based on rules from the config.
 export function checkStaticRules(action: Action, config: Config): Decision {
     if (action.toolName === "bash") {
         // Collect all reasons
-        const reasons = [];
+        const reasons: string[] = [];
         // Check the command
         const command = checkBashRules(action, config.bash);
         if (command.action === "ask") {
@@ -313,9 +318,9 @@ export function checkStaticRules(action: Action, config: Config): Decision {
                 ...action,
                 toolName: directory.access, // read/write
                 input: { path: directory.path },
-            }
+            };
             const decision = checkDirectoryRules(a, config.directories);
-            if (decision.action !== "allow") {
+            if (decision.action === "ask") {
                 reasons.push(`${directory.path} (${directory.access}): ${decision.reason}`);
             }
         }
@@ -325,31 +330,35 @@ export function checkStaticRules(action: Action, config: Config): Decision {
         return command;
     }
 
-    const decision = checkToolRules(action, config.tools);
-    if (decision.action === "ask") {
-        return decision;
+    if (["read", "write", "edit", "ls", "find", "grep"].includes(action.toolName)) {
+        return checkDirectoryRules(action, config.directories);
     }
-
-    return checkDirectoryRules(action, config.directories);
+    return checkToolRules(action, config.tools);
 }
 
 // checkToolRules checks rules for registered tools (including MCP).
 export function checkToolRules(action: Action, rules: ToolRule[] | undefined): Decision {
     const rule = rules?.find((rule) => matchesGlob(action.toolName, rule.name));
-    if (rule === undefined) {
-        return { action: "ask", reason: "No matching tool rule" };
+    if (rule?.action === "allow") {
+        return { action: "allow", reason: `Tool rule: ${rule.name} (allow)` };
     }
-    return { action: rule.action, reason: `Tool rule: ${rule.name} (${rule.action})` };
+    if (actionsCache.has(cacheKey(action))) {
+        return { action: "allow", reason: "Tool approved earlier this session" };
+    }
+    return { action: "ask", reason: rule ? `Tool rule: ${rule.name} (ask)` : "No matching tool rule" };
 }
 
 // checkBashRules determines access to a shell command as a whole, including
 // chained or piped commands.
 export function checkBashRules(action: Action, rules: BashRule[] | undefined): Decision {
     const rule = rules?.find((rule) => matchesGlob(action.input.command as string, rule.pattern));
-    if (rule === undefined) {
-        return { action: "ask", reason: "No matching bash rule" };
+    if (rule?.action === "allow") {
+        return { action: "allow", reason: `Bash rule: ${rule.pattern} (allow)` };
     }
-    return { action: rule.action, reason: `Bash rule: ${rule.pattern} (${rule.action})` };
+    if (actionsCache.has(cacheKey(action))) {
+        return { action: "allow", reason: "Command approved earlier this session" };
+    }
+    return { action: "ask", reason: rule ? `Bash rule: ${rule.pattern} (ask)` : "No matching bash rule" };
 }
 
 // checkDirectoryRules checks the requested path.
@@ -368,11 +377,8 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
         action: "ask",
         reason: "No matching directory rule",
     };
-    if (rules === undefined) {
-        return decision;
-    }
     const modifies = action.toolName === "write" || action.toolName === "edit";
-    for (const rule of rules) {
+    for (const rule of rules ?? []) {
         // Check if the path is outside of the rule's directory (ignore names starting with "..")
         if (relative(rule.path, action.input.path).startsWith("..")) {
             continue;
@@ -388,8 +394,27 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
             decision.action = "allow";
         }
         if (decision.action === "ask") {
-            return decision;
+            break;
         }
+    }
+    if (decision.action === "allow") return decision;
+
+    const path = action.input.path as string;
+    const approved = fileSystemCache.some((entry) => {
+        if (entry.access === "read" && modifies) {
+            return false;
+        }
+        if (entry.path === path) {
+            return entry.isDirectory || !isDirectory(path);
+        }
+        if (!entry.isDirectory) {
+            return false;
+        }
+        const child = relative(entry.path, path);
+        return child !== ".." && !child.startsWith(".." + sep);
+    });
+    if (approved) {
+        return { action: "allow", reason: "File system access approved earlier this session" };
     }
     return decision;
 }
@@ -560,10 +585,36 @@ function matchesGlob(value: string, pattern: string): boolean {
     return new RegExp("^" + expression + "$").test(value.trim());
 }
 
+// cacheKey builds a deterministic key for an action.
+function cacheKey(action: Action): string {
+    if (action.toolName === "bash") {
+        // NUL-separator to avoid collisions with commands
+        return [action.toolName, action.input.command].join("\0");
+    }
+
+    const parts = [action.toolName];
+    for (const prop of Object.keys(action.input).sort()) {
+        let value = action.input[prop];
+        if (prop === "directories" && Array.isArray(value)) {
+            // Turn `{path: access}` objects into strings and sort
+            value = [...value].map((item) => JSON.stringify(item)).sort()
+        }
+        parts.push(prop, JSON.stringify(value) ?? "");
+    }
+    // NUL-separator to avoid collisions with commands
+    return parts.join("\0");
+}
+
 // isObject reports whether a value is an object.
 function isObject(value: any): boolean {
     return value !== undefined &&
         value !== null &&
         typeof value === "object" &&
         !Array.isArray(value);
+}
+
+// isDirectory checks if the given path is a directory.
+// Returns false if the path is missing.
+function isDirectory(path: string): boolean {
+    return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 }
