@@ -5,6 +5,9 @@ mkdir -p $HOME/.bash-completion
 mkdir -p $HOME/.local/bin
 
 for item in $(ls -A ./home/); do
+    if [[ $item == "AGENTS.md" ]]; then
+        continue
+    fi
     if [[ -f ./home/$item ]]; then
         ln -sf "$PWD/home/$item" ~/$item
     fi
