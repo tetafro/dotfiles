@@ -9,6 +9,9 @@ else
     export EDITOR=/usr/bin/vi
 fi
 
+# Force NodeJS to use system certificates
+NODE_USE_SYSTEM_CA=1
+
 # Secrets
 if [ -f "$HOME/.profile_secrets" ] ; then
     . "$HOME/.profile_secrets"
