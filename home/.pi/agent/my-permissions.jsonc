@@ -6,8 +6,7 @@
         "~/.pi": "read",
         "~/notes": "read",
         "~/dev/pet": "read",
-        "~/dev/pet/go-template": "read",
-        "/tmp": "write"
+        "~/dev/pet/go-template": "read"
     },
     "tools": {
         "read": "allow",
