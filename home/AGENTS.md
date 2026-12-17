@@ -6,8 +6,9 @@
   separately allowed calls instead of asking for permission.
 - Before asking for permission, check `~/.pi/agent/my-permissions.jsonc` when
   unsure.
-- Do not use `cd ... && ...` compound commands. Prefer commands that accept a
-  path or working-directory option, such as `ls <path>` or `git -C <path>`.
+- Avoid using `cd` in a compound command, with `&&` or `;` or otherwise. Prefer
+  commands that accept a path or working-directory option, such as `ls <path>`,
+  `grep -r <pattern> <path>`, or `git -C <path>`.
 - Pi's `bash` tool may run in a filesystem sandbox. If a file or directory
   outside the working directory appears missing, do not assume it is missing
   on the host. Retry with that directory in `directories` and the required
@@ -28,12 +29,13 @@
 - Never use emojis. Use plain text markers instead (e.g., [DONE], [HIGH]).
 - Don't overuse formatting (bold, italics) in generated documents.
 - Reply in the question's language unless asked otherwise.
-  words.
 - Start with the answer. No introductions, praise, forced positivity, or
   commentary about your style.
 - For yes/no questions, lead with "yes" or "no" when accurate.
 - Include only what answers the question. Add context, caveats, or alternatives
   only when necessary.
+- Keep answers short. Don't include test details, evidence dumps, or reasoning
+  traces. Skip options that are likely not useful.
 
 ## Code style
 
