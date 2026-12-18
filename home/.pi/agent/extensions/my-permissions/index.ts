@@ -15,8 +15,9 @@ export type PermissionRequest = {
     input: Record<string, unknown>;
 };
 
-type DirectoryRequest = {
-    path: string;
+// Mount describes a requested bind mount.
+type Mount = {
+    source: string;
     access: "read" | "write";
 };
 
@@ -178,7 +179,7 @@ export default function permissions(pi: ExtensionAPI) {
     });
 
     // Carry approved bash calls between user approvals and bash execution
-    const authorizedBashCalls = new Map<string, DirectoryRequest[]>();
+    const authorizedBashCalls = new Map<string, Mount[]>();
 
     // Custom bash with directory requests
     const bash = createBashToolDefinition(process.cwd());
@@ -242,7 +243,7 @@ export default function permissions(pi: ExtensionAPI) {
             }
             // Pass the authorization to the bash tool
             if (event.toolName === "bash") {
-                authorizedBashCalls.set(event.toolCallId, request.input.directories as DirectoryRequest[]);
+                authorizedBashCalls.set(event.toolCallId, request.input.directories as Mount[]);
             }
         } catch (error) {
             return { block: true, reason: `Permission check failed: ${error}` };
@@ -288,9 +289,10 @@ export async function askUser(
     if (request.toolName === "bash") {
         // For bash add the request and all directories to cache
         actionsCache.add(cacheKey(request));
-        for (const directory of (request.input.directories ?? []) as DirectoryRequest[]) {
+        for (const directory of (request.input.directories ?? []) as Mount[]) {
             fileSystemCache.push({
-                ...directory,
+                path: directory.source,
+                access: directory.access,
                 isDirectory: true,
             });
         }
@@ -314,13 +316,13 @@ export function checkStaticRules(request: PermissionRequest, cwd: string, config
     if (request.toolName === "bash") {
         const command = checkBashRules(request, config.bash);
         // Check each directory
-        for (const directory of (request.input.directories ?? []) as DirectoryRequest[]) {
+        for (const directory of (request.input.directories ?? []) as Mount[]) {
             // A temporary request for the check: replace bash with
             // read/write tool, and set one path
             const pathRequest: PermissionRequest = {
                 ...request,
                 toolName: directory.access, // read/write
-                input: { path: directory.path },
+                input: { path: directory.source },
             };
             if (checkPathRules(pathRequest, cwd, config.paths) === "ask") {
                 return "ask";
@@ -400,7 +402,7 @@ function sandboxCommand(
     command: string,
     cwd: string,
     rules: PathRule[], // paths from the config (read/write/ask)
-    directories: DirectoryRequest[], // requested directories from a bash call (read/write)
+    directories: Mount[], // requested directories from a bash call (read/write)
 ): string {
     const args = [
         "/usr/bin/bwrap",
@@ -447,7 +449,7 @@ function sandboxCommand(
         }
     }
     for (const directory of directories) {
-        mounts.set(directory.path, directory.access);
+        mounts.set(directory.source, directory.access);
     }
 
     // The working directory is always writable
@@ -502,7 +504,7 @@ function normalizeRequest(request: PermissionRequest, cwd: string): void {
                 throw new Error("Expected a directories array");
             }
 
-            const normalized: DirectoryRequest[] = [];
+            const normalized: Mount[] = [];
             for (const directory of directories) {
                 if (!isObject(directory) || (directory.access !== "read" && directory.access !== "write")) {
                     throw new Error("Invalid directory request");
@@ -512,7 +514,7 @@ function normalizeRequest(request: PermissionRequest, cwd: string): void {
                     throw new Error(`Not an existing directory: ${directory.path}`);
                 }
                 normalized.push({
-                    path: realpathSync(path),
+                    source: realpathSync(path),
                     access: directory.access,
                 });
             }
