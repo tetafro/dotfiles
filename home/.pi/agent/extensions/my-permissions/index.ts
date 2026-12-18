@@ -41,19 +41,19 @@ type Config = {
 // PathRule sets the permission for a path and, if it is a directory, its descendants.
 type PathRule = {
     path: string;
-    action: "read" | "write" | "ask";
+    access: "read" | "write" | "ask";
 };
 
 // ToolRule sets the permission for a tool name.
 type ToolRule = {
     name: string;
-    action: "allow" | "ask";
+    access: "allow" | "ask";
 };
 
 // BashRule sets the permission for a shell command.
 type BashRule = {
     pattern: string;
-    action: "allow" | "ask";
+    access: "allow" | "ask";
 };
 
 // loadConfigs reads config files in priority order and merges their rules.
@@ -93,9 +93,9 @@ function parseConfig(path: string): Config {
     }
     // Control duplicates
     const rulePaths = new Set<string>();
-    for (const [path, action] of Object.entries(data.paths)) {
-        if (!["read", "write", "ask"].includes(action)) {
-            throw new Error(`Unexpected action in path rules: '${action}'`);
+    for (const [path, access] of Object.entries(data.paths)) {
+        if (!["read", "write", "ask"].includes(access)) {
+            throw new Error(`Unexpected access in path rules: '${access}'`);
         }
 
         let expanded = path === "~" || path.startsWith("~/")
@@ -110,29 +110,29 @@ function parseConfig(path: string): Config {
         }
         rulePaths.add(expanded);
 
-        config.paths.push({ path: expanded, action: action });
+        config.paths.push({ path: expanded, access });
     }
 
     // Tools
     if (!isObject(data.tools)) {
         throw new Error("Expected a tools object");
     }
-    for (const [name, action] of Object.entries(data.tools)) {
-        if (!["allow", "ask"].includes(action)) {
-            throw new Error(`Unexpected action in tool rules: '${action}'`);
+    for (const [name, access] of Object.entries(data.tools)) {
+        if (!["allow", "ask"].includes(access)) {
+            throw new Error(`Unexpected access in tool rules: '${access}'`);
         }
-        config.tools.push({ name, action });
+        config.tools.push({ name, access });
     }
 
     // Bash
     if (!isObject(data.bash)) {
         throw new Error("Expected a bash object");
     }
-    for (const [pattern, action] of Object.entries(data.bash)) {
-        if (!["allow", "ask"].includes(action)) {
-            throw new Error(`Unexpected action in bash rules: '${action}'`);
+    for (const [pattern, access] of Object.entries(data.bash)) {
+        if (!["allow", "ask"].includes(access)) {
+            throw new Error(`Unexpected access in bash rules: '${access}'`);
         }
-        config.bash.push({ pattern, action });
+        config.bash.push({ pattern, access });
     }
 
     return config;
@@ -340,7 +340,7 @@ export function checkStaticRules(request: PermissionRequest, cwd: string, config
 // checkToolRules checks rules for registered tools (including MCP).
 export function checkToolRules(request: PermissionRequest, rules: ToolRule[] | undefined): PermissionResult {
     const rule = rules?.find((rule) => matchesGlob(request.toolName, rule.name));
-    if (rule?.action === "allow" || actionsCache.has(cacheKey(request))) {
+    if (rule?.access === "allow" || actionsCache.has(cacheKey(request))) {
         return "allow";
     }
     return "ask";
@@ -350,7 +350,7 @@ export function checkToolRules(request: PermissionRequest, rules: ToolRule[] | u
 // chained or piped commands.
 export function checkBashRules(request: PermissionRequest, rules: BashRule[] | undefined): PermissionResult {
     const rule = rules?.find((rule) => matchesGlob(request.input.command as string, rule.pattern));
-    if (rule?.action === "allow" || actionsCache.has(cacheKey(request))) {
+    if (rule?.access === "allow" || actionsCache.has(cacheKey(request))) {
         return "allow";
     }
     return "ask";
@@ -392,7 +392,7 @@ export function checkPathRules(request: PermissionRequest, cwd: string, rules: P
         if (relative(rule.path, path).startsWith("..")) {
             continue;
         }
-        return rule.action === "write" || rule.action === "read" && !wantWrite ? "allow" : "ask";
+        return rule.access === "write" || rule.access === "read" && !wantWrite ? "allow" : "ask";
     }
     return "ask";
 }
@@ -442,10 +442,10 @@ function sandboxCommand(
     }
 
     // Collect paths from the config and mounts from the bash request
-    const mounts = new Map<string, PathRule["action"]>();
+    const mounts = new Map<string, PathRule["access"]>();
     for (const rule of rules) {
         if (existsSync(rule.path)) {
-            mounts.set(rule.path, rule.action);
+            mounts.set(rule.path, rule.access);
         }
     }
     for (const directory of directories) {
