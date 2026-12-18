@@ -13,7 +13,6 @@ export type PermissionRequest = {
     toolName: string;
     // input is the tool arguments supplied by Pi in event.input.
     input: Record<string, unknown>;
-    cwd: string;
 };
 
 type DirectoryRequest = {
@@ -234,9 +233,8 @@ export default function permissions(pi: ExtensionAPI) {
             const request = {
                 toolName: event.toolName,
                 input: event.input,
-                cwd: ctx.cwd,
             };
-            normalizeRequest(request);
+            normalizeRequest(request, ctx.cwd);
             const result = await authorize(request, ctx, config);
             // Return if the call is not allowed
             if (result !== "allow") {
@@ -254,7 +252,7 @@ export default function permissions(pi: ExtensionAPI) {
 
 // authorize resolves a request to a final allow/deny verdict.
 export async function authorize(request: PermissionRequest, ctx: ExtensionContext, config: Config): Promise<PermissionResult> {
-    const staticResult = checkStaticRules(request, config);
+    const staticResult = checkStaticRules(request, ctx.cwd, config);
     if (staticResult !== "ask") {
         return staticResult;
     }
@@ -271,7 +269,7 @@ export async function askUser(
         return false;
     }
     const args = JSON.stringify(request.input, null, 2); // pretty-print
-    let details = request.cwd + "\n" + args;
+    let details = ctx.cwd + "\n" + args;
 
     // Short description for file tools
     if (["read", "write", "edit", "ls", "find", "grep"].includes(request.toolName)) {
@@ -312,7 +310,7 @@ export async function askUser(
 }
 
 // checkStaticRules produces the combined verdict based on rules from the config.
-export function checkStaticRules(request: PermissionRequest, config: Config): PermissionResult {
+export function checkStaticRules(request: PermissionRequest, cwd: string, config: Config): PermissionResult {
     if (request.toolName === "bash") {
         const command = checkBashRules(request, config.bash);
         // Check each directory
@@ -324,7 +322,7 @@ export function checkStaticRules(request: PermissionRequest, config: Config): Pe
                 toolName: directory.access, // read/write
                 input: { path: directory.path },
             };
-            if (checkPathRules(pathRequest, config.paths) === "ask") {
+            if (checkPathRules(pathRequest, cwd, config.paths) === "ask") {
                 return "ask";
             }
         }
@@ -332,7 +330,7 @@ export function checkStaticRules(request: PermissionRequest, config: Config): Pe
     }
 
     if (["read", "write", "edit", "ls", "find", "grep"].includes(request.toolName)) {
-        return checkPathRules(request, config.paths);
+        return checkPathRules(request, cwd, config.paths);
     }
     return checkToolRules(request, config.tools);
 }
@@ -357,13 +355,13 @@ export function checkBashRules(request: PermissionRequest, rules: BashRule[] | u
 }
 
 // checkPathRules checks the requested path.
-export function checkPathRules(request: PermissionRequest, rules: PathRule[] | undefined): PermissionResult {
+export function checkPathRules(request: PermissionRequest, cwd: string, rules: PathRule[] | undefined): PermissionResult {
     // Bash commands do not have path checks here.
     if (!["read", "write", "edit", "ls", "find", "grep"].includes(request.toolName)) {
         return "allow";
     }
 
-    const fromCwd = relative(request.cwd, request.input.path);
+    const fromCwd = relative(expandLinks(cwd), request.input.path);
     if (fromCwd !== ".." && !fromCwd.startsWith(".." + sep)) {
         return "allow";
     }
@@ -483,10 +481,8 @@ function sandboxCommand(
     ).join(" ");
 }
 
-// normalizeRequest validates and normalizes the input request:
-// - checks path types and bash directory existence;
-// - converts relative paths to absolute.
-function normalizeRequest(request: PermissionRequest): void {
+// normalizeRequest validates paths and resolves them against the working directory.
+function normalizeRequest(request: PermissionRequest, cwd: string): void {
     switch (request.toolName) {
         case "read":
         case "write":
@@ -494,8 +490,7 @@ function normalizeRequest(request: PermissionRequest): void {
         case "ls":
         case "find":
         case "grep": {
-            request.input.path = expandLinks(normalizePath(request.input.path ?? ".", request.cwd));
-            request.cwd = expandLinks(request.cwd);
+            request.input.path = expandLinks(normalizePath(request.input.path ?? ".", cwd));
             break;
         }
         case "bash": {
@@ -512,7 +507,7 @@ function normalizeRequest(request: PermissionRequest): void {
                 if (!isObject(directory) || (directory.access !== "read" && directory.access !== "write")) {
                     throw new Error("Invalid directory request");
                 }
-                const path = normalizePath(directory.path, request.cwd);
+                const path = normalizePath(directory.path, cwd);
                 if (!existsSync(path) || !statSync(path).isDirectory()) {
                     throw new Error(`Not an existing directory: ${directory.path}`);
                 }
