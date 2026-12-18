@@ -15,6 +15,8 @@ export type PermissionRequest = {
     input: Record<string, unknown>;
 };
 
+// PermissionResult is the verdict for a permission request.
+export type PermissionResult = "allow" | "deny" | "ask";
 // Mount describes a requested bind mount.
 type Mount = {
     source: string;
@@ -27,9 +29,6 @@ type FileSystemEntry = {
     access: "read" | "write";
     isDirectory: boolean;
 };
-
-// PermissionResult is the verdict for a permission request.
-export type PermissionResult = "allow" | "deny" | "ask";
 
 // Config holds the permission rules.
 type Config = {
