@@ -262,7 +262,7 @@ export async function authorize(request: PermissionRequest, ctx: ExtensionContex
         return staticResult;
     }
 
-    const allowed = await askUser(request, staticResult, ctx);
+    const allowed = await askUser(request, ctx);
     return {
         verdict: allowed ? "allow" : "deny",
         reason: allowed ? "Approved by user" : staticResult.reason,
@@ -272,7 +272,6 @@ export async function authorize(request: PermissionRequest, ctx: ExtensionContex
 // askUser requests one-time human approval if static rules didn't help.
 export async function askUser(
     request: PermissionRequest,
-    result: PermissionResult,
     ctx: ExtensionContext,
 ): Promise<boolean> {
     if (!ctx.hasUI || ctx.signal?.aborted) {
@@ -288,7 +287,7 @@ export async function askUser(
 
     const approved = await ctx.ui.confirm(
         "Allow " + request.toolName + "?",
-        result.reason + "\n" + details,
+        details,
     );
     if (!approved || ctx.signal?.aborted) {
         return false;
