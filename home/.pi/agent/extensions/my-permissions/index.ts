@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 // Approvals are kept only for this session.
@@ -59,9 +59,24 @@ type BashRule = {
     action: "allow" | "ask";
 };
 
-// loadConfig reads and validates the permission config.
+// loadConfigs reads config files in priority order and merges their rules.
+function loadConfigs(paths: string[]): Config {
+    const config: Config = { directories: [], tools: [], bash: [] };
+    for (const path of paths) {
+        if (!lstatSync(path, { throwIfNoEntry: false })) {
+            continue;
+        }
+        const loaded = parseConfig(path);
+        config.directories.push(...loaded.directories);
+        config.tools.push(...loaded.tools);
+        config.bash.push(...loaded.bash);
+    }
+    return config;
+}
+
+// parseConfig reads and validates a permission config.
 // The config uses jsonc, but it's not real: only comments are allowed.
-function loadConfig(path: string): Config {
+function parseConfig(path: string): Config {
     const config: Config = { directories: [], tools: [], bash: [] };
 
     // Remove comments
@@ -129,10 +144,15 @@ function loadConfig(path: string): Config {
 // permissions is the extension's entry point. Pi calls it on load. It registers
 // the allow/deny/ask gate for tool calls.
 export default function permissions(pi: ExtensionAPI) {
-    const configPath = join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "my-permissions.jsonc");
+    const configPaths = [
+        // Project-level config
+        join(process.cwd(), CONFIG_DIR_NAME, "agent", "my-permissions.jsonc"),
+        // Global config
+        join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "my-permissions.jsonc"),
+    ];
     let config: Config = { directories: [], tools: [], bash: [] };
     try {
-        config = loadConfig(configPath);
+        config = loadConfigs(configPaths);
     } catch (error) {
         console.error(`my-permissions: ${error}`);
     }
