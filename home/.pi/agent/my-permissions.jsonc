@@ -1,5 +1,5 @@
 {
-    "directories": {
+    "paths": {
         "/tmp": "write",
         "/opt/pi": "read",
         "~/.go": "read",

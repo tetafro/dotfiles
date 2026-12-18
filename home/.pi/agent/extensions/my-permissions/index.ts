@@ -36,13 +36,13 @@ export type Decision = {
 
 // Config holds the permission rules.
 type Config = {
-    directories: DirectoryRule[];
+    paths: PathRule[];
     tools: ToolRule[];
     bash: BashRule[];
 };
 
-// DirectoryRule sets the permission for a directory and its descendants.
-type DirectoryRule = {
+// PathRule sets the permission for a path and, if it is a directory, its descendants.
+type PathRule = {
     path: string;
     action: "read" | "write" | "ask";
 };
@@ -61,13 +61,13 @@ type BashRule = {
 
 // loadConfigs reads config files in priority order and merges their rules.
 function loadConfigs(paths: string[]): Config {
-    const config: Config = { directories: [], tools: [], bash: [] };
+    const config: Config = { paths: [], tools: [], bash: [] };
     for (const path of paths) {
         if (!lstatSync(path, { throwIfNoEntry: false })) {
             continue;
         }
         const loaded = parseConfig(path);
-        config.directories.push(...loaded.directories);
+        config.paths.push(...loaded.paths);
         config.tools.push(...loaded.tools);
         config.bash.push(...loaded.bash);
     }
@@ -77,7 +77,7 @@ function loadConfigs(paths: string[]): Config {
 // parseConfig reads and validates a permission config.
 // The config uses jsonc, but it's not real: only comments are allowed.
 function parseConfig(path: string): Config {
-    const config: Config = { directories: [], tools: [], bash: [] };
+    const config: Config = { paths: [], tools: [], bash: [] };
 
     // Remove comments
     const text = readFileSync(path, "utf8").
@@ -90,30 +90,30 @@ function parseConfig(path: string): Config {
         throw new Error("Expected a config object");
     }
 
-    // Directories
-    if (!isObject(data.directories)) {
-        throw new Error("Expected a directories object");
+    // Paths
+    if (!isObject(data.paths)) {
+        throw new Error("Expected a paths object");
     }
     // Control duplicates
-    const directoryPaths = new Set<string>();
-    for (const [path, action] of Object.entries(data.directories)) {
+    const rulePaths = new Set<string>();
+    for (const [path, action] of Object.entries(data.paths)) {
         if (!["read", "write", "ask"].includes(action)) {
-            throw new Error(`Unexpected action in directory rules: '${action}'`);
+            throw new Error(`Unexpected action in path rules: '${action}'`);
         }
 
         let expanded = path === "~" || path.startsWith("~/")
             ? homedir() + path.slice(1)
             : path;
         if (!isAbsolute(expanded)) {
-            throw new Error(`Directory rule path is not absolute: '${path}'`);
+            throw new Error(`Path rule is not absolute: '${path}'`);
         }
         expanded = expandLinks(resolve(expanded));
-        if (directoryPaths.has(expanded)) {
-            throw new Error(`Duplicate directory rule: '${path}'`);
+        if (rulePaths.has(expanded)) {
+            throw new Error(`Duplicate path rule: '${path}'`);
         }
-        directoryPaths.add(expanded);
+        rulePaths.add(expanded);
 
-        config.directories.push({ path: expanded, action: action });
+        config.paths.push({ path: expanded, action: action });
     }
 
     // Tools
@@ -150,7 +150,7 @@ export default function permissions(pi: ExtensionAPI) {
         // Global config
         join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "my-permissions.jsonc"),
     ];
-    let config: Config = { directories: [], tools: [], bash: [] };
+    let config: Config = { paths: [], tools: [], bash: [] };
     try {
         config = loadConfigs(configPaths);
     } catch (error) {
@@ -222,7 +222,7 @@ export default function permissions(pi: ExtensionAPI) {
             }
 
             return bash.execute(id, {
-                command: sandboxCommand(params.command, ctx.cwd, config.directories, directories),
+                command: sandboxCommand(params.command, ctx.cwd, config.paths, directories),
                 timeout: params.timeout,
             }, signal, onUpdate, ctx);
         },
@@ -339,7 +339,7 @@ export function checkStaticRules(action: Action, config: Config): Decision {
                 toolName: directory.access, // read/write
                 input: { path: directory.path },
             };
-            const decision = checkDirectoryRules(a, config.directories);
+            const decision = checkPathRules(a, config.paths);
             if (decision.action === "ask") {
                 reasons.push(`${directory.path} (${directory.access}): ${decision.reason}`);
             }
@@ -351,7 +351,7 @@ export function checkStaticRules(action: Action, config: Config): Decision {
     }
 
     if (["read", "write", "edit", "ls", "find", "grep"].includes(action.toolName)) {
-        return checkDirectoryRules(action, config.directories);
+        return checkPathRules(action, config.paths);
     }
     return checkToolRules(action, config.tools);
 }
@@ -381,9 +381,9 @@ export function checkBashRules(action: Action, rules: BashRule[] | undefined): D
     return { action: "ask", reason: rule ? `Bash rule: ${rule.pattern} (ask)` : "No matching bash rule" };
 }
 
-// checkDirectoryRules checks the requested path.
-export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | undefined): Decision {
-    // Bash commands do not have directory checks here.
+// checkPathRules checks the requested path.
+export function checkPathRules(action: Action, rules: PathRule[] | undefined): Decision {
+    // Bash commands do not have path checks here.
     if (!["read", "write", "edit", "ls", "find", "grep"].includes(action.toolName)) {
         return { action: "allow", reason: "Not a file tool" };
     }
@@ -414,14 +414,14 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
 
     const decision: Decision = {
         action: "ask",
-        reason: "No matching directory rule",
+        reason: "No matching path rule",
     };
     for (const rule of rules ?? []) {
-        // Check if the path is outside of the rule's directory
+        // Check if the path is outside the rule's scope
         if (relative(rule.path, path).startsWith("..")) {
             continue;
         }
-        decision.reason = `Directory rule: ${rule.path} (${rule.action})`;
+        decision.reason = `Path rule: ${rule.path} (${rule.action})`;
         if (rule.action === "write" || rule.action === "read" && !wantWrite) {
             decision.action = "allow";
         }
@@ -434,7 +434,7 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
 function sandboxCommand(
     command: string,
     cwd: string,
-    rules: DirectoryRule[], // directories from the config (read/write/ask)
+    rules: PathRule[], // paths from the config (read/write/ask)
     directories: DirectoryRequest[], // requested directories from a bash call (read/write)
 ): string {
     const args = [
@@ -474,8 +474,8 @@ function sandboxCommand(
         };
     }
 
-    // Collect directories from the config and the bash request
-    const mounts = new Map<string, DirectoryRule["action"]>();
+    // Collect paths from the config and mounts from the bash request
+    const mounts = new Map<string, PathRule["action"]>();
     for (const rule of rules) {
         if (existsSync(rule.path)) {
             mounts.set(rule.path, rule.action);
