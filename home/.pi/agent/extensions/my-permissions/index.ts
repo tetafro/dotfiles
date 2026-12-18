@@ -373,35 +373,10 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
         return { action: "allow", reason: "Inside the working directory" };
     }
 
-    let decision: Decision = {
-        action: "ask",
-        reason: "No matching directory rule",
-    };
-    const modifies = action.toolName === "write" || action.toolName === "edit";
-    for (const rule of rules ?? []) {
-        // Check if the path is outside of the rule's directory (ignore names starting with "..")
-        if (relative(rule.path, action.input.path).startsWith("..")) {
-            continue;
-        }
-        decision = {
-            action: "ask",
-            reason: `Directory rule: ${rule.path} (${rule.action})`,
-        };
-        if (rule.action === "read" && !modifies) {
-            decision.action = "allow";
-        }
-        if (rule.action === "write") {
-            decision.action = "allow";
-        }
-        if (decision.action === "ask") {
-            break;
-        }
-    }
-    if (decision.action === "allow") return decision;
-
     const path = action.input.path as string;
+    const wantWrite = action.toolName === "write" || action.toolName === "edit";
     const approved = fileSystemCache.some((entry) => {
-        if (entry.access === "read" && modifies) {
+        if (entry.access === "read" && wantWrite) {
             return false;
         }
         if (entry.path === path) {
@@ -415,6 +390,22 @@ export function checkDirectoryRules(action: Action, rules: DirectoryRule[] | und
     });
     if (approved) {
         return { action: "allow", reason: "File system access approved earlier this session" };
+    }
+
+    const decision: Decision = {
+        action: "ask",
+        reason: "No matching directory rule",
+    };
+    for (const rule of rules ?? []) {
+        // Check if the path is outside of the rule's directory
+        if (relative(rule.path, path).startsWith("..")) {
+            continue;
+        }
+        decision.reason = `Directory rule: ${rule.path} (${rule.action})`;
+        if (rule.action === "write" || rule.action === "read" && !wantWrite) {
+            decision.action = "allow";
+        }
+        break;
     }
     return decision;
 }
