@@ -28,11 +28,8 @@ type FileSystemEntry = {
     isDirectory: boolean;
 };
 
-// PermissionResult is a permission verdict and its reason.
-export type PermissionResult = {
-    verdict: "allow" | "deny" | "ask";
-    reason: string;
-};
+// PermissionResult is the verdict for a permission request.
+export type PermissionResult = "allow" | "deny" | "ask";
 
 // Config holds the permission rules.
 type Config = {
@@ -242,8 +239,8 @@ export default function permissions(pi: ExtensionAPI) {
             normalizeRequest(request);
             const result = await authorize(request, ctx, config);
             // Return if the call is not allowed
-            if (result.verdict !== "allow") {
-                return { block: true, reason: result.reason };
+            if (result !== "allow") {
+                return { block: true, reason: "Permission denied" };
             }
             // Pass the authorization to the bash tool
             if (event.toolName === "bash") {
@@ -258,15 +255,11 @@ export default function permissions(pi: ExtensionAPI) {
 // authorize resolves a request to a final allow/deny verdict.
 export async function authorize(request: PermissionRequest, ctx: ExtensionContext, config: Config): Promise<PermissionResult> {
     const staticResult = checkStaticRules(request, config);
-    if (staticResult.verdict !== "ask") {
+    if (staticResult !== "ask") {
         return staticResult;
     }
 
-    const allowed = await askUser(request, ctx);
-    return {
-        verdict: allowed ? "allow" : "deny",
-        reason: allowed ? "Approved by user" : staticResult.reason,
-    };
+    return await askUser(request, ctx) ? "allow" : "deny";
 }
 
 // askUser requests one-time human approval if static rules didn't help.
@@ -321,13 +314,7 @@ export async function askUser(
 // checkStaticRules produces the combined verdict based on rules from the config.
 export function checkStaticRules(request: PermissionRequest, config: Config): PermissionResult {
     if (request.toolName === "bash") {
-        // Collect all reasons
-        const reasons: string[] = [];
-        // Check the command
         const command = checkBashRules(request, config.bash);
-        if (command.verdict === "ask") {
-            reasons.push(command.reason);
-        }
         // Check each directory
         for (const directory of (request.input.directories ?? []) as DirectoryRequest[]) {
             // A temporary request for the check: replace bash with
@@ -337,13 +324,9 @@ export function checkStaticRules(request: PermissionRequest, config: Config): Pe
                 toolName: directory.access, // read/write
                 input: { path: directory.path },
             };
-            const result = checkPathRules(pathRequest, config.paths);
-            if (result.verdict === "ask") {
-                reasons.push(`${directory.path} (${directory.access}): ${result.reason}`);
+            if (checkPathRules(pathRequest, config.paths) === "ask") {
+                return "ask";
             }
-        }
-        if (reasons.length) {
-            return { verdict: "ask", reason: reasons.join("\n") };
         }
         return command;
     }
@@ -357,38 +340,32 @@ export function checkStaticRules(request: PermissionRequest, config: Config): Pe
 // checkToolRules checks rules for registered tools (including MCP).
 export function checkToolRules(request: PermissionRequest, rules: ToolRule[] | undefined): PermissionResult {
     const rule = rules?.find((rule) => matchesGlob(request.toolName, rule.name));
-    if (rule?.action === "allow") {
-        return { verdict: "allow", reason: `Tool rule: ${rule.name} (allow)` };
+    if (rule?.action === "allow" || actionsCache.has(cacheKey(request))) {
+        return "allow";
     }
-    if (actionsCache.has(cacheKey(request))) {
-        return { verdict: "allow", reason: "Tool approved earlier this session" };
-    }
-    return { verdict: "ask", reason: rule ? `Tool rule: ${rule.name} (ask)` : "No matching tool rule" };
+    return "ask";
 }
 
 // checkBashRules determines access to a shell command as a whole, including
 // chained or piped commands.
 export function checkBashRules(request: PermissionRequest, rules: BashRule[] | undefined): PermissionResult {
     const rule = rules?.find((rule) => matchesGlob(request.input.command as string, rule.pattern));
-    if (rule?.action === "allow") {
-        return { verdict: "allow", reason: `Bash rule: ${rule.pattern} (allow)` };
+    if (rule?.action === "allow" || actionsCache.has(cacheKey(request))) {
+        return "allow";
     }
-    if (actionsCache.has(cacheKey(request))) {
-        return { verdict: "allow", reason: "Command approved earlier this session" };
-    }
-    return { verdict: "ask", reason: rule ? `Bash rule: ${rule.pattern} (ask)` : "No matching bash rule" };
+    return "ask";
 }
 
 // checkPathRules checks the requested path.
 export function checkPathRules(request: PermissionRequest, rules: PathRule[] | undefined): PermissionResult {
     // Bash commands do not have path checks here.
     if (!["read", "write", "edit", "ls", "find", "grep"].includes(request.toolName)) {
-        return { verdict: "allow", reason: "Not a file tool" };
+        return "allow";
     }
 
     const fromCwd = relative(request.cwd, request.input.path);
     if (fromCwd !== ".." && !fromCwd.startsWith(".." + sep)) {
-        return { verdict: "allow", reason: "Inside the working directory" };
+        return "allow";
     }
 
     const path = request.input.path as string;
@@ -407,25 +384,17 @@ export function checkPathRules(request: PermissionRequest, rules: PathRule[] | u
         return child !== ".." && !child.startsWith(".." + sep);
     });
     if (approved) {
-        return { verdict: "allow", reason: "File system access approved earlier this session" };
+        return "allow";
     }
 
-    const result: PermissionResult = {
-        verdict: "ask",
-        reason: "No matching path rule",
-    };
     for (const rule of rules ?? []) {
         // Check if the path is outside the rule's scope
         if (relative(rule.path, path).startsWith("..")) {
             continue;
         }
-        result.reason = `Path rule: ${rule.path} (${rule.action})`;
-        if (rule.action === "write" || rule.action === "read" && !wantWrite) {
-            result.verdict = "allow";
-        }
-        break;
+        return rule.action === "write" || rule.action === "read" && !wantWrite ? "allow" : "ask";
     }
-    return result;
+    return "ask";
 }
 
 // sandboxCommand wraps the bash command in a Bubblewrap sandbox.
