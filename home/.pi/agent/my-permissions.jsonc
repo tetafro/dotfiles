@@ -99,6 +99,7 @@
         "python -m compileall *": "allow",
         "python3 -m compileall *": "allow",
         "go version *": "allow",
+        "go doc *": "allow",
         "go vet *": "allow",
         "go env *": "allow",
         "go mod tidy": "allow",
