@@ -180,7 +180,7 @@ export default function permissions(pi: ExtensionAPI) {
     // Carry approved bash calls between user approvals and bash execution
     const authorizedBashCalls = new Map<string, Mount[]>();
 
-    // Custom bash with directory requests
+    // Custom bash with mount requests
     const bash = createBashToolDefinition(process.cwd());
     pi.registerTool({
         ...bash,
@@ -195,7 +195,7 @@ export default function permissions(pi: ExtensionAPI) {
         parameters: Type.Object({
             command: Type.String({ description: "Shell command to execute" }),
             timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (optional, no default timeout)" })),
-            directories: Type.Optional(Type.Array(
+            mounts: Type.Optional(Type.Array(
                 Type.Object({
                     path: Type.String({ description: "Host directory path, absolute or relative to the working directory" }),
                     access: Type.Union(
@@ -211,14 +211,14 @@ export default function permissions(pi: ExtensionAPI) {
                 return bash.execute(id, { command: params.command, timeout: params.timeout }, signal, onUpdate, ctx);
             }
 
-            const directories = authorizedBashCalls.get(id);
+            const mounts = authorizedBashCalls.get(id);
             authorizedBashCalls.delete(id);
-            if (!directories) {
+            if (!mounts) {
                 throw new Error("Bash call not authorized");
             }
 
             return bash.execute(id, {
-                command: sandboxCommand(params.command, ctx.cwd, config.paths, directories),
+                command: sandboxCommand(params.command, ctx.cwd, config.paths, mounts),
                 timeout: params.timeout,
             }, signal, onUpdate, ctx);
         },
@@ -242,7 +242,7 @@ export default function permissions(pi: ExtensionAPI) {
             }
             // Pass the authorization to the bash tool
             if (event.toolName === "bash") {
-                authorizedBashCalls.set(event.toolCallId, request.input.directories as Mount[]);
+                authorizedBashCalls.set(event.toolCallId, request.input.mounts as Mount[]);
             }
         } catch (error) {
             return { block: true, reason: `Permission check failed: ${error}` };
@@ -288,7 +288,7 @@ export async function askUser(
     if (request.toolName === "bash") {
         // For bash add the request and all directories to cache
         actionsCache.add(cacheKey(request));
-        for (const directory of (request.input.directories ?? []) as Mount[]) {
+        for (const directory of (request.input.mounts ?? []) as Mount[]) {
             fileSystemCache.push({
                 path: directory.source,
                 access: directory.access,
@@ -315,7 +315,7 @@ export function checkStaticRules(request: PermissionRequest, cwd: string, config
     if (request.toolName === "bash") {
         const command = checkBashRules(request, config.bash);
         // Check each directory
-        for (const directory of (request.input.directories ?? []) as Mount[]) {
+        for (const directory of (request.input.mounts ?? []) as Mount[]) {
             // A temporary request for the check: replace bash with
             // read/write tool, and set one path
             const pathRequest: PermissionRequest = {
@@ -401,7 +401,7 @@ function sandboxCommand(
     command: string,
     cwd: string,
     rules: PathRule[], // paths from the config (read/write/ask)
-    directories: Mount[], // requested directories from a bash call (read/write)
+    mountRequests: Mount[], // requested mounts from a bash call (read/write)
 ): string {
     const args = [
         "/usr/bin/bwrap",
@@ -447,8 +447,8 @@ function sandboxCommand(
             mounts.set(rule.path, rule.access);
         }
     }
-    for (const directory of directories) {
-        mounts.set(directory.source, directory.access);
+    for (const mount of mountRequests) {
+        mounts.set(mount.source, mount.access);
     }
 
     // The working directory is always writable
@@ -498,26 +498,26 @@ function normalizeRequest(request: PermissionRequest, cwd: string): void {
             if (typeof request.input.command !== "string") {
                 throw new Error("Expected a bash command");
             }
-            const directories = request.input.directories ?? [];
-            if (!Array.isArray(directories)) {
-                throw new Error("Expected a directories array");
+            const mountRequests = request.input.mounts ?? [];
+            if (!Array.isArray(mountRequests)) {
+                throw new Error("Expected a mounts array");
             }
 
             const normalized: Mount[] = [];
-            for (const directory of directories) {
-                if (!isObject(directory) || (directory.access !== "read" && directory.access !== "write")) {
-                    throw new Error("Invalid directory request");
+            for (const mountRequest of mountRequests) {
+                if (!isObject(mountRequest) || (mountRequest.access !== "read" && mountRequest.access !== "write")) {
+                    throw new Error("Invalid mount request");
                 }
-                const path = normalizePath(directory.path, cwd);
+                const path = normalizePath(mountRequest.path, cwd);
                 if (!existsSync(path) || !statSync(path).isDirectory()) {
-                    throw new Error(`Not an existing directory: ${directory.path}`);
+                    throw new Error(`Not an existing directory: ${mountRequest.path}`);
                 }
                 normalized.push({
                     source: realpathSync(path),
-                    access: directory.access,
+                    access: mountRequest.access,
                 });
             }
-            request.input.directories = normalized;
+            request.input.mounts = normalized;
             break;
         }
     }
@@ -569,7 +569,7 @@ function cacheKey(request: PermissionRequest): string {
     const parts = [request.toolName];
     for (const prop of Object.keys(request.input).sort()) {
         let value = request.input[prop];
-        if (prop === "directories" && Array.isArray(value)) {
+        if (prop === "mounts" && Array.isArray(value)) {
             // Turn `{path: access}` objects into strings and sort
             value = [...value].map((item) => JSON.stringify(item)).sort()
         }

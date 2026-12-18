@@ -16,7 +16,7 @@ Approvals are cached for the rest of the session.
 ## Bash sandbox
 
 Bash commands run in Bubblewrap, hiding host files and directories. The Pi
-`bash` command is customized: the model can provide `directories` to
+`bash` command is customized: the model can provide `mounts` to
 dynamically ask access.
 
 ```sh
