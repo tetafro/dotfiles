@@ -13,6 +13,8 @@
   outside the working directory appears missing, do not assume it is missing
   on the host. Retry with that directory in `directories` and the required
   `read` or `write` access. Do not add an explanation.
+- For SSH agent authentication in a sandboxed shell that supports `mounts`,
+  read `SSH_AUTH_SOCK`, then request read access to that path.
 
 ## Tone and behavior
 

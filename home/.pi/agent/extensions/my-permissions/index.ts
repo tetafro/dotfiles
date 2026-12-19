@@ -4,6 +4,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { CONFIG_DIR_NAME, createBashToolDefinition, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+// bubblewrap is used to run bash in sandbox.
+const bubblewrapPath = "/usr/bin/bwrap";
+
 // Approvals are kept only for this session.
 const actionsCache = new Set<string>();
 const fileSystemCache: FileSystemEntry[] = [];
@@ -176,24 +179,40 @@ export default function permissions(pi: ExtensionAPI) {
                 yolo ? "warning" : "info");
         },
     });
+    pi.on("before_agent_start", (event) => {
+        // Notify the agent about the sandbox
+        event.systemPromptOptions.sections.bash_sandbox = yolo
+            ? "The bash sandbox is disabled for this run."
+            : "The bash sandbox is active for this run.";
+    });
     pi.on("session_start", (_event, ctx) => {
         yolo = false;
         bashCallsChannel.clear();
         actionsCache.clear();
         fileSystemCache.length = 0;
-        ctx.ui.setStatus("my-permissions-yolo", undefined);
+        if (!existsSync(bubblewrapPath)) {
+            yolo = true;
+            const msg = "Bubblewrap not found, YOLO mode is on";
+            if (ctx.hasUI) {
+                ctx.ui.notify(msg, "warning");
+            } else {
+                console.error(`my-permissions: ${msg}`);
+            }
+        }
+        ctx.ui.setStatus("my-permissions-yolo", yolo ? "YOLO" : undefined);
     });
 
     // Custom bash with mount requests
     const bash = createBashToolDefinition(process.cwd());
     pi.registerTool({
         ...bash,
-        description: bash.description + " Request access to the files or directories required for the command.",
+        description: bash.description +
+            " Request access to the files, directories, or sockets required for the command.",
         promptGuidelines: [
             ...(bash.promptGuidelines ?? []),
-            "For bash, explicitly request host files or directories that are needed to run the command. " +
-            "Request read access unless the command needs to modify files there. " +
-            "Use `[]` when no extra mounts are needed.",
+            "When bash is sandboxed, explicitly request the host files, directories, " +
+            "or sockets needed for the command. Request read access unless the command " +
+            "needs to modify files there. Use `[]` when no extra mounts are needed.",
         ],
         // Input parameters schema
         parameters: Type.Object({
@@ -202,14 +221,14 @@ export default function permissions(pi: ExtensionAPI) {
             mounts: Type.Optional(Type.Array(
                 Type.Object({
                     path: Type.String({
-                        description: "Host file or directory path, absolute or relative to the working directory",
+                        description: "Host file, directory, or socket path, absolute or relative to the working directory",
                     }),
                     access: Type.Union(
                         [Type.Literal("read"), Type.Literal("write")],
                         { description: "Read-only or read-write access" },
                     ),
                 }),
-                { description: "Host files or directories to mount for this command. Omitted means no extra mounts." }
+                { description: "Host files, directories, or sockets to mount for this command. Omitted means no extra mounts." }
             )),
         }),
         async execute(id, params, signal, onUpdate, ctx) {
@@ -412,7 +431,7 @@ function sandboxCommand(
     mountRequests: Mount[],
 ): string {
     const args = [
-        "/usr/bin/bwrap",
+        bubblewrapPath,
         "--die-with-parent",
         "--new-session",
         "--unshare-pid",
@@ -481,6 +500,12 @@ function sandboxCommand(
         }
     }
 
+    // Always set the SSH agent socket env var, so the agent could request
+    // access to the socket
+    if (process.env.SSH_AUTH_SOCK) {
+        args.push("--setenv", "SSH_AUTH_SOCK", process.env.SSH_AUTH_SOCK);
+    }
+
     // Arguments to run the command
     args.push(
         "--chdir", cwd,
@@ -519,13 +544,13 @@ function normalizeRequest(request: PermissionRequest, cwd: string): void {
             }
 
             for (const mountRequest of mountRequests) {
-                if (!isObject(mountRequest) || (mountRequest.access !== "read" && mountRequest.access !== "write")) {
+                if (!isObject(mountRequest) || !["read", "write"].includes(mountRequest.access)) {
                     throw new Error("Invalid mount request");
                 }
                 const destination = normalizePath(mountRequest.path, cwd);
                 const source = realpathSync(destination);
                 const stat = statSync(source);
-                if (!stat.isDirectory() && !stat.isFile()) {
+                if (!stat.isDirectory() && !stat.isFile() && !stat.isSocket()) {
                     throw new Error(`Unsupported mount type: ${source}`);
                 }
                 request.mounts.push({

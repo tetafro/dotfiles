@@ -5,6 +5,12 @@ which require approval, and which are blocked.
 
 Path access, tool names, and shell commands have configurable rules.
 
+Sandbox dependency:
+
+```sh
+sudo apt install bubblewrap
+```
+
 ## Configuration
 
 Config files:
@@ -28,9 +34,8 @@ Bash commands run in Bubblewrap, hiding host files and directories. The Pi
 `bash` command is customized: the model can provide `mounts` to
 dynamically ask access.
 
-```sh
-sudo apt install bubblewrap
-```
+For SSH agent authentication, the agent must request read access to
+`$SSH_AUTH_SOCK` in the sandbox.
 
 ## Bash rules
 
