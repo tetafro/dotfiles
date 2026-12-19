@@ -5,6 +5,15 @@ which require approval, and which are blocked.
 
 Path access, tool names, and shell commands have configurable rules.
 
+## Configuration
+
+Config files:
+
+- `.pi/agent/my-permissions.jsonc` (priority)
+- `~/.pi/agent/my-permissions.jsonc` (or `$PI_CODING_AGENT_DIR/my-permissions.jsonc`)
+
+Rules order: first matching rule wins.
+
 ## Session cache
 
 Approvals are cached for the rest of the session.
