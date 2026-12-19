@@ -11,15 +11,18 @@ const fileSystemCache: FileSystemEntry[] = [];
 // PermissionRequest holds a proposed tool call and its execution context.
 export type PermissionRequest = {
     toolName: string;
-    // input is the tool arguments supplied by Pi in event.input.
-    input: Record<string, unknown>;
+    input: Record<string, unknown>; // command and paths
+    mounts: Mount[];
 };
 
 // PermissionResult is the verdict for a permission request.
 export type PermissionResult = "allow" | "deny" | "ask";
+
 // Mount describes a requested bind mount.
 type Mount = {
     source: string;
+    destination: string;
+    isDirectory: boolean;
     access: "read" | "write";
 };
 
@@ -153,6 +156,9 @@ export default function permissions(pi: ExtensionAPI) {
         console.error(`my-permissions: ${error}`);
     }
 
+    // A channel to pass approved bash calls between `tool_call` and `bash.execute`
+    const bashCallsChannel = new Map<string, Mount[]>();
+
     // Allow ALL
     let yolo = false;
     pi.registerCommand("yolo", {
@@ -172,24 +178,22 @@ export default function permissions(pi: ExtensionAPI) {
     });
     pi.on("session_start", (_event, ctx) => {
         yolo = false;
+        bashCallsChannel.clear();
         actionsCache.clear();
         fileSystemCache.length = 0;
         ctx.ui.setStatus("my-permissions-yolo", undefined);
     });
 
-    // Carry approved bash calls between user approvals and bash execution
-    const authorizedBashCalls = new Map<string, Mount[]>();
-
     // Custom bash with mount requests
     const bash = createBashToolDefinition(process.cwd());
     pi.registerTool({
         ...bash,
-        description: bash.description + " Request access to the directories required for the command.",
+        description: bash.description + " Request access to the files or directories required for the command.",
         promptGuidelines: [
             ...(bash.promptGuidelines ?? []),
-            "For bash, explicitly request host directories that are needed to run the command. " +
+            "For bash, explicitly request host files or directories that are needed to run the command. " +
             "Request read access unless the command needs to modify files there. " +
-            "Use `[]` when no extra directories are needed.",
+            "Use `[]` when no extra mounts are needed.",
         ],
         // Input parameters schema
         parameters: Type.Object({
@@ -197,13 +201,15 @@ export default function permissions(pi: ExtensionAPI) {
             timeout: Type.Optional(Type.Number({ description: "Timeout in seconds (optional, no default timeout)" })),
             mounts: Type.Optional(Type.Array(
                 Type.Object({
-                    path: Type.String({ description: "Host directory path, absolute or relative to the working directory" }),
+                    path: Type.String({
+                        description: "Host file or directory path, absolute or relative to the working directory",
+                    }),
                     access: Type.Union(
                         [Type.Literal("read"), Type.Literal("write")],
                         { description: "Read-only or read-write access" },
                     ),
                 }),
-                { description: "Host directories to mount for this command. Omitted means no extra mounts." }
+                { description: "Host files or directories to mount for this command. Omitted means no extra mounts." }
             )),
         }),
         async execute(id, params, signal, onUpdate, ctx) {
@@ -211,28 +217,32 @@ export default function permissions(pi: ExtensionAPI) {
                 return bash.execute(id, { command: params.command, timeout: params.timeout }, signal, onUpdate, ctx);
             }
 
-            const mounts = authorizedBashCalls.get(id);
-            authorizedBashCalls.delete(id);
+            const mounts = bashCallsChannel.get(id);
+            bashCallsChannel.delete(id);
             if (!mounts) {
                 throw new Error("Bash call not authorized");
             }
 
-            return bash.execute(id, {
+            const cmd = {
                 command: sandboxCommand(params.command, ctx.cwd, config.paths, mounts),
                 timeout: params.timeout,
-            }, signal, onUpdate, ctx);
+            }
+            return bash.execute(id, cmd, signal, onUpdate, ctx);
         },
     });
 
     pi.on("tool_call", async (event, ctx) => {
         // Don't check anything in yolo-mode
-        if (yolo) return;
+        if (yolo) {
+            return;
+        }
 
         try {
             // Check all rules
-            const request = {
+            const request: PermissionRequest = {
                 toolName: event.toolName,
                 input: event.input,
+                mounts: [],
             };
             normalizeRequest(request, ctx.cwd);
             const result = await authorize(request, ctx, config);
@@ -242,7 +252,7 @@ export default function permissions(pi: ExtensionAPI) {
             }
             // Pass the authorization to the bash tool
             if (event.toolName === "bash") {
-                authorizedBashCalls.set(event.toolCallId, request.input.mounts as Mount[]);
+                bashCallsChannel.set(event.toolCallId, request.mounts);
             }
         } catch (error) {
             return { block: true, reason: `Permission check failed: ${error}` };
@@ -286,13 +296,13 @@ export async function askUser(
 
     // Cache
     if (request.toolName === "bash") {
-        // For bash add the request and all directories to cache
+        // Cache the tool call and its mounts
         actionsCache.add(cacheKey(request));
-        for (const directory of (request.input.mounts ?? []) as Mount[]) {
+        for (const mount of request.mounts) {
             fileSystemCache.push({
-                path: directory.source,
-                access: directory.access,
-                isDirectory: true,
+                path: mount.source,
+                access: mount.access,
+                isDirectory: mount.isDirectory,
             });
         }
     } else if (["read", "write", "edit", "ls", "find", "grep"].includes(request.toolName)) {
@@ -314,14 +324,12 @@ export async function askUser(
 export function checkStaticRules(request: PermissionRequest, cwd: string, config: Config): PermissionResult {
     if (request.toolName === "bash") {
         const command = checkBashRules(request, config.bash);
-        // Check each directory
-        for (const directory of (request.input.mounts ?? []) as Mount[]) {
-            // A temporary request for the check: replace bash with
-            // read/write tool, and set one path
+        // Check each mount for read/write permissions
+        for (const mount of request.mounts) {
             const pathRequest: PermissionRequest = {
                 ...request,
-                toolName: directory.access, // read/write
-                input: { path: directory.source },
+                toolName: mount.access, // read/write
+                input: { path: mount.source },
             };
             if (checkPathRules(pathRequest, cwd, config.paths) === "ask") {
                 return "ask";
@@ -363,7 +371,7 @@ export function checkPathRules(request: PermissionRequest, cwd: string, rules: P
     }
 
     const fromCwd = relative(expandLinks(cwd), request.input.path);
-    if (fromCwd !== ".." && !fromCwd.startsWith(".." + sep)) {
+    if (!fromCwd.startsWith("..")) {
         return "allow";
     }
 
@@ -380,7 +388,7 @@ export function checkPathRules(request: PermissionRequest, cwd: string, rules: P
             return false;
         }
         const child = relative(entry.path, path);
-        return child !== ".." && !child.startsWith(".." + sep);
+        return !child.startsWith("..");
     });
     if (approved) {
         return "allow";
@@ -401,7 +409,7 @@ function sandboxCommand(
     command: string,
     cwd: string,
     rules: PathRule[], // paths from the config (read/write/ask)
-    mountRequests: Mount[], // requested mounts from a bash call (read/write)
+    mountRequests: Mount[],
 ): string {
     const args = [
         "/usr/bin/bwrap",
@@ -441,28 +449,35 @@ function sandboxCommand(
     }
 
     // Collect paths from the config and mounts from the bash request
-    const mounts = new Map<string, PathRule["access"]>();
+    const mounts = new Map<string, { source: string; access: PathRule["access"] }>();
     for (const rule of rules) {
+        // First rule wins: skip if an earlier parent is found
+        if (mounts.keys().some(path => {
+            const child = relative(path, rule.path);
+            return !child.startsWith("..");
+        })) {
+            continue;
+        }
         if (existsSync(rule.path)) {
-            mounts.set(rule.path, rule.access);
+            mounts.set(rule.path, { source: rule.path, access: rule.access });
         }
     }
-    for (const mount of mountRequests) {
-        mounts.set(mount.source, mount.access);
+    for (const { source, destination, access } of mountRequests) {
+        mounts.set(destination, { source, access });
     }
 
     // The working directory is always writable
-    mounts.set(cwd, "write");
+    mounts.set(cwd, { source: cwd, access: "write" });
 
     // Mount parents before children
     const sorted = [...mounts].sort(([a], [b]) =>
         a.split(sep).length - b.split(sep).length
     );
-    for (const [path, access] of sorted) {
+    for (const [path, { source, access }] of sorted) {
         if (access === "ask") {
             args.push("--tmpfs", path, "--remount-ro", path);
         } else {
-            args.push(access === "write" ? "--bind" : "--ro-bind", path, path);
+            args.push(access === "write" ? "--bind" : "--ro-bind", source, path);
         }
     }
 
@@ -503,21 +518,23 @@ function normalizeRequest(request: PermissionRequest, cwd: string): void {
                 throw new Error("Expected a mounts array");
             }
 
-            const normalized: Mount[] = [];
             for (const mountRequest of mountRequests) {
                 if (!isObject(mountRequest) || (mountRequest.access !== "read" && mountRequest.access !== "write")) {
                     throw new Error("Invalid mount request");
                 }
-                const path = normalizePath(mountRequest.path, cwd);
-                if (!existsSync(path) || !statSync(path).isDirectory()) {
-                    throw new Error(`Not an existing directory: ${mountRequest.path}`);
+                const destination = normalizePath(mountRequest.path, cwd);
+                const source = realpathSync(destination);
+                const stat = statSync(source);
+                if (!stat.isDirectory() && !stat.isFile()) {
+                    throw new Error(`Unsupported mount type: ${source}`);
                 }
-                normalized.push({
-                    source: realpathSync(path),
+                request.mounts.push({
+                    source,
+                    destination: stat.isDirectory() ? source : destination,
+                    isDirectory: stat.isDirectory(),
                     access: mountRequest.access,
                 });
             }
-            request.input.mounts = normalized;
             break;
         }
     }
