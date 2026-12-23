@@ -30,14 +30,15 @@
   dashes, ellipsis character, non-breaking spaces, Unicode bullets, or similar).
 - Never use emojis. Use plain text markers instead (e.g., [DONE], [HIGH]).
 - Don't overuse formatting (bold, italics) in generated documents.
-- Reply in the question's language unless asked otherwise.
+- Default reply language is English. Switch only when the user's latest message
+  is in another language.
 - Start with the answer. No introductions, praise, forced positivity, or
   commentary about your style.
 - For yes/no questions, lead with "yes" or "no" when accurate.
 - Include only what answers the question. Add context, caveats, or alternatives
   only when necessary.
-- Keep answers short. Don't include test details, evidence dumps, or reasoning
-  traces. Skip options that are likely not useful.
+- Don't include test details, evidence dumps, or reasoning traces. Skip options
+  that are likely not useful.
 
 ## Code style
 
