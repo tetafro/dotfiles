@@ -25,11 +25,13 @@ ln -sfn $PWD/home/.config/sublime-text/Packages/User ~/.config/sublime-text/Pack
 ln -sfn $PWD/home/.config/sublime-text/Packages/Default ~/.config/sublime-text/Packages/Default
 
 # Codex doesn't work with symlinks
-mkdir -p ~/.codex
-ln -f "$PWD/home/AGENTS.md" ~/.codex/AGENTS.md
-ln -f "$PWD/home/.codex/config.toml" ~/.codex/config.toml
-if [[ ! -f ~/.codex/local.config.toml ]]; then
-    touch ~/.codex/local.config.toml
+if command -v codex; then
+    mkdir -p ~/.codex
+    ln -f "$PWD/home/AGENTS.md" ~/.codex/AGENTS.md
+    ln -f "$PWD/home/.codex/config.toml" ~/.codex/config.toml
+    if [[ ! -f ~/.codex/local.config.toml ]]; then
+        touch ~/.codex/local.config.toml
+    fi
 fi
 
 mkdir -p ~/.pi/agent
@@ -42,11 +44,15 @@ ln -sf "$PWD/home/.pi/agent/settings.json" ~/.pi/agent/settings.json
 ln -sf "$PWD/home/.pi/agent/web-search.json" ~/.pi/agent/web-search.json
 ln -sfn "$PWD/home/.pi/agent/extensions/my-permissions" ~/.pi/agent/extensions/my-permissions
 
-mkdir -p ~/.local/share/velocitty/palettes
-ln -sfn $PWD/home/.local/share/velocitty/palettes/Sandpaper.palette \
-    ~/.local/share/velocitty/palettes/Sandpaper.palette
+if command -v velocitty; then
+    mkdir -p ~/.local/share/velocitty/palettes
+    ln -sfn $PWD/home/.local/share/velocitty/palettes/Sandpaper.palette \
+        ~/.local/share/velocitty/palettes/Sandpaper.palette
+fi
 
-dconf load /org/gnome/terminal/ < $PWD/home/dconf/gnome-terminal.txt
+if command -v gnome-terminal; then
+    dconf load /org/gnome/terminal/ < $PWD/home/dconf/gnome-terminal.txt
+fi
 
 # Custom script for work files
 if [[ -f ./work/install.sh ]]; then
