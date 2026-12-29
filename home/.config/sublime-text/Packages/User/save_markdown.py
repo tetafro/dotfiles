@@ -79,6 +79,8 @@ def filename(first_line: str):
     fname = first_line[2:] # remove "# "
     fname = fname.strip()
     fname = fname.lower()
+    if fname == "readme":
+        return "README"
     fname = fname.replace(" ", "-")
     fname = "".join(ch for ch in fname if ch.isalnum() or ch == "-")
     return fname
