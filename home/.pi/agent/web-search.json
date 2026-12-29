@@ -1,8 +1,8 @@
 {
   "searxngBaseUrl": "http://searxng.home",
   "provider": "searxng",
-  // Return the search results as-is, without summarizing them
-  "workflow": "none",
+  "workflow": "auto-summary",
+  "summaryModel": "current",
   "ssrf": {
     "allowRanges": [
       "192.168.25.11/32"
