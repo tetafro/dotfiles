@@ -18,6 +18,7 @@ for item in $(ls -A ./home/.local/bin); do
 done
 
 ln -sfn $PWD/home/.config/mpv ~/.config/mpv
+mkdir -p ~/.config/sublime-text/Packages
 rm -rf ~/.config/sublime-text/Packages/User
 rm -rf ~/.config/sublime-text/Packages/Default
 ln -sfn $PWD/home/.config/sublime-text/Packages/User ~/.config/sublime-text/Packages/User
