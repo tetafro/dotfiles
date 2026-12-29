@@ -21,6 +21,10 @@ PATTERNS = {
     # YAML
     'yml': 'Packages/YAML/YAML.sublime-syntax',
     'yaml': 'Packages/YAML/YAML.sublime-syntax',
+    # Jinja
+    'go.j2': 'Packages/Go/Go.sublime-syntax',
+    'py.j2': 'Packages/Python/Python.sublime-syntax',
+    'sh.j2': 'Packages/ShellScript/Bash.sublime-syntax',
 }
 
 
