@@ -3,6 +3,7 @@
   "provider": "searxng",
   "workflow": "auto-summary",
   "summaryModel": "current",
+  "queryRewriteModel": "current",
   "ssrf": {
     "allowRanges": [
       "192.168.25.11/32"
