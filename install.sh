@@ -42,6 +42,10 @@ ln -sf "$PWD/home/.pi/agent/settings.json" ~/.pi/agent/settings.json
 ln -sf "$PWD/home/.pi/agent/web-search.json" ~/.pi/agent/web-search.json
 ln -sfn "$PWD/home/.pi/agent/extensions/my-permissions" ~/.pi/agent/extensions/my-permissions
 
+mkdir -p ~/.local/share/velocitty/palettes
+ln -sfn $PWD/home/.local/share/velocitty/palettes/Sandpaper.palette \
+    ~/.local/share/velocitty/palettes/Sandpaper.palette
+
 dconf load /org/gnome/terminal/ < $PWD/home/dconf/gnome-terminal.txt
 
 # Custom script for work files
