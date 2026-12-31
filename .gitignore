@@ -1,2 +1,4 @@
 /work/*
 !.gitkeep
+/home/.pi/agent/models.json
+/home/.pi/agent/settings.json
