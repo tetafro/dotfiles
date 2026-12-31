@@ -34,15 +34,17 @@ if command -v codex; then
     fi
 fi
 
-mkdir -p ~/.pi/agent
-mkdir -p ~/.pi/agent/extensions
-ln -sf "$PWD/home/AGENTS.md" ~/.pi/agent/AGENTS.md
-ln -sf "$PWD/home/.pi/agent/mcp.json" ~/.pi/agent/mcp.json
-ln -sf "$PWD/home/.pi/agent/models.json" ~/.pi/agent/models.json
-ln -sf "$PWD/home/.pi/agent/my-permissions.jsonc" ~/.pi/agent/my-permissions.jsonc
-ln -sf "$PWD/home/.pi/agent/settings.json" ~/.pi/agent/settings.json
-ln -sf "$PWD/home/.pi/agent/web-search.json" ~/.pi/agent/web-search.json
-ln -sfn "$PWD/home/.pi/agent/extensions/my-permissions" ~/.pi/agent/extensions/my-permissions
+if command -v pi; then
+    mkdir -p ~/.pi/agent
+    mkdir -p ~/.pi/agent/extensions
+    ln -sf "$PWD/home/AGENTS.md" ~/.pi/agent/AGENTS.md
+    ln -sf "$PWD/home/.pi/agent/mcp.json" ~/.pi/agent/mcp.json
+    ln -sf "$PWD/home/.pi/agent/models.json" ~/.pi/agent/models.json
+    ln -sf "$PWD/home/.pi/agent/my-permissions.jsonc" ~/.pi/agent/my-permissions.jsonc
+    ln -sf "$PWD/home/.pi/agent/settings.json" ~/.pi/agent/settings.json
+    ln -sf "$PWD/home/.pi/agent/web-search.json" ~/.pi/agent/web-search.json
+    ln -sfn "$PWD/home/.pi/agent/extensions/my-permissions" ~/.pi/agent/extensions/my-permissions
+fi
 
 if command -v velocitty; then
     mkdir -p ~/.local/share/velocitty/palettes
