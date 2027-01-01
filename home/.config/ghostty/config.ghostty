@@ -1,0 +1,51 @@
+window-theme = light
+window-new-tab-position = current
+
+keybind = ctrl+v=new_split:right
+keybind = ctrl+h=new_split:down
+keybind = ctrl+shift+arrow_left=goto_split:left
+keybind = ctrl+shift+arrow_right=goto_split:right
+keybind = ctrl+shift+arrow_up=goto_split:up
+keybind = ctrl+shift+arrow_down=goto_split:down
+keybind = ctrl+shift+page_up=move_tab:-1
+keybind = ctrl+shift+page_down=move_tab:1
+keybind = ctrl+shift+r=reload_config
+
+# Scrollback limit in bytes: 50 MB
+scrollback-limit = 50000000
+
+cursor-style = block
+cursor-style-blink = true
+
+# Let PS1 control this
+shell-integration-features = no-cursor,no-title
+
+# No additional buttons in the titlebar
+window-decoration = server
+
+# Theme
+font-family = Ubuntu Mono
+font-size = 12
+background = #f4f2f1
+foreground = #33404d
+bold-color = #33404d
+cursor-color = #8599ad
+cursor-text = #ffffff
+selection-background = #d1d9e0
+selection-foreground = #33404d
+palette = 0=#33404d
+palette = 1=#cb4d4d
+palette = 2=#339944
+palette = 3=#dd8c3c
+palette = 4=#5380ac
+palette = 5=#9a64b4
+palette = 6=#64a7b4
+palette = 7=#c7ccd1
+palette = 8=#8599ad
+palette = 9=#cb4d4d
+palette = 10=#339944
+palette = 11=#dd8c3c
+palette = 12=#5380ac
+palette = 13=#9a64b4
+palette = 14=#64a7b4
+palette = 15=#f4f2f1

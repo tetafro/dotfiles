@@ -21,9 +21,10 @@ shopt -s checkwinsize
 # Make less more friendly for non-text input files
 [ -x /usr/bin/lesspipe ] && eval "$(SHELL=/bin/sh lesspipe)"
 
-# Track command execution time via DEBUG trap
+# Start timing after input is read, before the command runs. Unlike DEBUG,
+# PS0 does not run for PROMPT_COMMAND hooks. The empty slice hides the value.
 _cmd_start=
-trap '_cmd_start=${_cmd_start:-$SECONDS}' DEBUG
+PS0+='${_cmd_start:0:$((_cmd_start = SECONDS, 0))}'
 
 # Generate PS1 after each command
 PS1='\t \w \$ ' # default

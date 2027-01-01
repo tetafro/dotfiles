@@ -19,6 +19,8 @@ done
 
 ln -sfn $PWD/home/.config/mpv ~/.config/mpv
 mkdir -p ~/.config/sublime-text/Packages
+mkdir -p ~/.config/ghostty
+ln -sf "$PWD/home/.config/ghostty/config.ghostty" ~/.config/ghostty/config.ghostty
 rm -rf ~/.config/sublime-text/Packages/User
 rm -rf ~/.config/sublime-text/Packages/Default
 ln -sfn $PWD/home/.config/sublime-text/Packages/User ~/.config/sublime-text/Packages/User
