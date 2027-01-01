@@ -18,17 +18,23 @@ for item in $(ls -A ./home/.local/bin); do
 done
 
 ln -sfn $PWD/home/.config/mpv ~/.config/mpv
-mkdir -p ~/.config/sublime-text/Packages
-mkdir -p ~/.config/ghostty
-ln -sf "$PWD/home/.config/ghostty/config.ghostty" ~/.config/ghostty/config.ghostty
-rm -rf ~/.config/sublime-text/Packages/User
-rm -rf ~/.config/sublime-text/Packages/Default
-ln -sfn $PWD/home/.config/sublime-text/Packages/User ~/.config/sublime-text/Packages/User
-ln -sfn $PWD/home/.config/sublime-text/Packages/Default ~/.config/sublime-text/Packages/Default
 
-# Codex doesn't work with symlinks
+if command -v subl; then
+    mkdir -p ~/.config/sublime-text/Packages
+    rm -rf ~/.config/sublime-text/Packages/User
+    rm -rf ~/.config/sublime-text/Packages/Default
+    ln -sfn $PWD/home/.config/sublime-text/Packages/User ~/.config/sublime-text/Packages/User
+    ln -sfn $PWD/home/.config/sublime-text/Packages/Default ~/.config/sublime-text/Packages/Default
+fi
+
+if command -v ghostty; then
+    mkdir -p ~/.config/ghostty
+    ln -sf "$PWD/home/.config/ghostty/config.ghostty" ~/.config/ghostty/config.ghostty
+fi
+
 if command -v codex; then
     mkdir -p ~/.codex
+    # Codex doesn't work with symlinks
     ln -f "$PWD/home/AGENTS.md" ~/.codex/AGENTS.md
     ln -f "$PWD/home/.codex/config.toml" ~/.codex/config.toml
     if [[ ! -f ~/.codex/local.config.toml ]]; then
