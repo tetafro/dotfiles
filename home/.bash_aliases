@@ -42,6 +42,8 @@ alias venv='if [ -d ./venv ]; then \
 alias k='kubectl'
 alias kctx='kubectx'
 alias python-web='python3 -m http.server 8000 --bind 0.0.0.0'
+alias gping-all='gping --watch-interval 1 --buffer 60 --color red,blue 192.168.25.1 1.1.1.1'
+alias gping-internet='gping --watch-interval 1 --buffer 60 --color red 1.1.1.1'
 
 # Directories
 alias cd-dump="cd $HOME/dump"
