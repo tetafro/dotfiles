@@ -438,7 +438,7 @@ function sandboxCommand(
         "--unshare-ipc",
         "--unshare-uts",
         "--clearenv",
-        "--setenv", "PATH", "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin",
+        "--setenv", "PATH", `/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin:${join(homedir(), ".local/bin")}`,
         "--setenv", "HOME", homedir(),
         "--setenv", "LANG", "C.UTF-8",
         "--proc", "/proc",
